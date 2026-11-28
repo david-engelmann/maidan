@@ -375,7 +375,11 @@ export function mount(host: HTMLElement, canvas: HTMLCanvasElement, initial: Opt
         const box = [-240, close ? pool.top : pool.top - 240, size.w + 240, pool.bottom];
         card[0] = ((box[0] + box[2]) / 2) * size.dpr; card[1] = (ch - (box[1] + box[3]) / 2) * size.dpr;
         card[2] = ((box[2] - box[0]) / 2) * size.dpr; card[3] = ((box[3] - box[1]) / 2) * size.dpr;
-        cardR = (wide ? 140 : 96) * size.dpr;
+        // the shallows' reach is the stylesheet's, which fades the still by the
+        // same media query (a width taken here leaves out the scrollbar)
+        const el = close ? page.closePool : page.heroPool;
+        const fade = el ? parseFloat(getComputedStyle(el).getPropertyValue("--pool-fade")) : NaN;
+        cardR = (Number.isFinite(fade) ? fade : 96) * size.dpr;
       }
     }
     // calm: the header, and every block of copy on screen
