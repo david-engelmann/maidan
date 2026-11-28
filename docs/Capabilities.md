@@ -42,6 +42,14 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v485.0.0](https://github.com/david-engelmann/maidan/releases/tag/v485.0.0) — the landing by day is a sunlit pool
+
+The landing by day: the hero is the water, a sunlit pool across the first screen whose shallows run out onto the paper, and the close is the same pool.
+
+- The landing by day is a sunlit pool
+
+`CHANGELOG.md` under `[485.0.0]` has every entry.
+
 ## [v484.0.0](https://github.com/david-engelmann/maidan/releases/tag/v484.0.0) — consent page, and 1 more
 
 The landing by day: each pool holds a still until the water draws, the hero ends after its words, and phones get the pool.
