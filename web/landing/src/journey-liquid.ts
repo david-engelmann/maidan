@@ -89,7 +89,7 @@ void main() {
 
 // The frame: the water lit from above. By night it is deep blue, lighter and
 // clearer where the page holds its light, with a white net of light on it.
-// By day it is a pale pool there, and the page's paper elsewhere.
+// By day it is a sunlit pool in the hero and the close, and the page's paper between.
 export const COMPOSE = HEAD + `out vec4 o; uniform sampler2D u_l0; uniform sampler2D u_l1; uniform sampler2D u_ln; uniform float u_rel; uniform int u_light; uniform vec2 u_px; uniform vec4 u_card; uniform float u_cardR;
 void main() {
   vec4 lq = texture(u_l0, v_uv);
@@ -119,29 +119,31 @@ void main() {
     col += vec3(0.8, 0.95, 1.0) * pour * 0.3;
     sun = lit;
   } else {
-    // By day the page is paper, and the water is a pool set into it: a
-    // rounded rectangle (u_card: its middle and half its size, in pixels)
-    // with a clean edge, a made thing. A pool with a wandering shore read
-    // as a blob pasted on the page.
-    float lit = 0.0, wall = 0.0, coping = 0.0, line = 0.0;
+    // By day the page is paper, and the water a pool whose shallows run out
+    // onto it: the whole hero and the whole closing call to action (u_card: its
+    // middle and half its size, in pixels, run past the screen's sides, so
+    // only its top and foot are seen). Seen from above in the sun, it is deep
+    // and a clear turquoise where the page holds its light (beside the
+    // hero's words on a wide screen, round the closing words), and shallow,
+    // a pale aqua, where the words stand. All of it at one strength, the
+    // turquoise was a loud wallpaper, and the small print fought its net;
+    // framed as a card beside the words, it read as a picture of water.
+    float inside = 0.0;
     if (u_card.z > 0.0) {
       vec2 q = abs(v_uv * u_px - u_card.xy) - u_card.zw + u_cardR;
       float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_cardR;
-      float cw = 0.2 * u_cardR;
-      lit = clamp(0.5 - sd, 0.0, 1.0);
-      // a pale coping round it, a hairline where the coping meets the paper,
-      // and the wall's shade on the water along its edge
-      coping = clamp(0.5 + sd, 0.0, 1.0) * clamp(0.5 - (sd - cw), 0.0, 1.0);
-      line = clamp(1.0 - abs(sd - cw), 0.0, 1.0);
-      wall = smoothstep(-0.7 * u_cardR, 0.0, sd);
+      // its edge is shallows running out onto the paper (u_cardR: how far in
+      // the water is whole); cut clean, it read as a crop
+      inside = smoothstep(0.0, u_cardR, -sd);
     }
-    vec3 water = mix(vec3(0.5, 0.8, 0.9), vec3(0.38, 0.71, 0.85), tone) * (0.86 + 0.3 * soft) * relief * (1.0 - 0.1 * wall);
-    col = mix(vec3(0.949, 0.933, 0.902), vec3(0.985, 0.978, 0.962), coping);
-    col *= 1.0 - 0.1 * line;
-    col = mix(col, water, lit);
-    col = mix(col, vec3(1.0), clamp(caus * 1.15 * lit * (1.0 - 0.5 * wall), 0.0, 0.95));
-    pour *= lit;
-    sun = lit;
+    float deep = smoothstep(0.05, 0.75, heat);
+    vec3 shallow = mix(vec3(0.69, 0.89, 0.93), vec3(0.58, 0.84, 0.91), tone);
+    vec3 clear = mix(vec3(0.4, 0.78, 0.89), vec3(0.25, 0.63, 0.8), tone);
+    vec3 water = mix(shallow, clear, deep) * (0.88 + 0.2 * soft) * relief;
+    col = mix(vec3(0.949, 0.933, 0.902), water, inside);
+    col = mix(col, vec3(1.0), clamp(caus * mix(0.8, 1.3, deep) * inside, 0.0, 0.95));
+    pour *= inside;
+    sun = inside;
     col = mix(col, vec3(1.0), clamp(pour * 0.25, 0.0, 0.9));
   }
   // how sunlit the water is here goes with the picture: the last pass stops sunlit water down behind copy
@@ -284,21 +286,16 @@ void main() {
     c = pow(max(lin, 0.0), vec3(1.0 / 2.2));
     c += (hash(p + uSeed) - 0.5) * 0.013;
   } else {
-    // a little bloom only: more, and the pool's shore is a smear
-    c = mix(clamp(c, 0.0, 1.0), texture(uB1, v_uv).rgb, 0.08);
+    // A little bloom on the water only: more, or any on the paper, and the
+    // pool's edge is a smear with a grey shadow over it.
+    c = mix(clamp(c, 0.0, 1.0), texture(uB1, v_uv).rgb, 0.08 * sun);
     c = clamp(c, 0.0, 1.0);
+    // Behind small copy the net is stilled to the water's own colour (the
+    // frame, blurred), so no bright line runs through a letter; round large
+    // words a little less. Lifted toward white instead, the water behind
+    // words was a frosted haze.
     calm = max(calm, bar);
-    // Behind copy the water is lifted until body text keeps 4.5:1 on it,
-    // by scaling, which keeps its colour: lifted toward white it is a
-    // frosted haze. The page's paper is already over the line and is left alone.
-    vec3 lin = pow(c, vec3(2.2));
-    float L = dot(lin, lumW);
-    float Lc = max(L, 0.74 + (L - 0.4) * 0.26);
-    float up = Lc / max(L, 1e-5);
-    // mostly by scaling, a little toward white, or the lifted water is a pool-side blue too loud for words
-    vec3 lifted = mix(min(lin * up, vec3(1.0)), 1.0 - (1.0 - lin) * (1.0 - Lc) / max(1.0 - L, 1e-5), 0.4);
-    lin = mix(lin, lifted, calm);
-    c = pow(max(lin, 0.0), vec3(1.0 / 2.2));
+    c = mix(c, texture(uB2, v_uv).rgb, clamp(0.82 * calm + 0.4 * big, 0.0, 0.82) * sun);
     c += (hash(p + uSeed) - 0.5) * 0.014;
   }
   o = vec4(c, 1.0);
