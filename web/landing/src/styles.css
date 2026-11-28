@@ -98,7 +98,7 @@
   --cta-hover: brightness(1.9);
   --ghost-hover: rgba(21, 20, 17, 0.06);
   --ghost-hover-solid: #e5e1d9;
-  --top-scrolled: rgba(242, 238, 230, 0.9);
+  --top-scrolled: rgba(242, 238, 230, 0.95);
   --top-line: rgba(21, 20, 17, 0.08);
   --shadow-approval: 0 0 0 1px rgba(232, 80, 28, 0.45), 0 30px 60px -28px rgba(40, 32, 20, 0.55);
   --run-bg: #1a1916;

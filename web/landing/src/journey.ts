@@ -4,8 +4,8 @@
 //  At the top   the water is sunlit, a clear blue under a white net of
 //               light: beside the hero's words on a wide screen, behind them
 //               on a narrow one. The light is a place on the page, so it
-//               scrolls away with the hero. By day it is a pale pool on the
-//               page's paper.
+//               scrolls away with the hero. By day the hero is a sunlit
+//               pool whose shallows run out onto the paper.
 //  Through it   the same water in shade behind the sections, stopped down
 //               behind every block of copy. The scroll and the cursor stir it.
 //  At the end   it is sunlit again, under the closing call to action.
@@ -349,31 +349,37 @@ export function mount(host: HTMLElement, canvas: HTMLCanvasElement, initial: Opt
       hotBand = [1 - (mid - y) / ch, Math.max(0.12, (shore - mid) / (1.18 * ch))];
       hotSpan = [0.5, wide ? 0.8 : 1.1];
     } else {
-      hotBand = [1 - ((wide ? heroH * 0.52 : vh * 0.34) - y) / ch, 0.5];
+      // by day on one column it stands higher, over the headline, so the small print below is on the shallows
+      hotBand = [1 - ((wide ? heroH * 0.52 : vh * (opts.light ? 0.2 : 0.34)) - y) / ch, opts.light && !wide ? 0.42 : 0.5];
       hotSpan = wide ? [0.72, 0.42] : [0.5, 0.95];
     }
-    // By day the water is a pool set into the paper: beside the hero's words
-    // on a wide screen, over them on a narrow one, and round the closing call
-    // to action. Each pool's box is its .pool element's (journey.css, pool.ts),
-    // where its still stands until this draws. Its middle and half its size,
-    // in the canvas's pixels (from the bottom), and its corner.
+    // By day the water is a pool whose shallows run out onto the paper: the
+    // whole hero, behind the header and the words as by night, and the whole
+    // closing call to action. Each pool's box is its .pool element's
+    // (journey.css), where its still stands until this draws. It is run past
+    // the screen's sides, so only its top and foot are seen. Its middle and
+    // half its size, in the canvas's pixels (from the bottom), and how far in
+    // from its edge the water is whole (its shallows run out onto the paper;
+    // journey.css masks the still the same).
     const card = [0, 0, 0, 0];
     let cardR = 0;
     if (opts.light) {
       const shown = (el: Element | null) => {
         const r = el?.getBoundingClientRect();
-        return r && r.width > 0 && r.height > 0 ? r : null;
+        return r && r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < ch ? r : null;
       };
-      const closeBox = shown(page.closePool);
-      const heroBox = shown(page.heroPool);
-      let box: number[] | null = null;
-      if (closeBox && closeBox.top < ch) box = [closeBox.left, closeBox.top, closeBox.right, closeBox.bottom];
-      else if (heroBox) box = [heroBox.left, heroBox.top, heroBox.right, heroBox.bottom];
-      // the smallest pool CSS draws is 6rem high (journey.css), so any pool it shows is drawn
-      if (box && box[2] - box[0] > 200 && box[3] - box[1] > 48) {
+      const close = shown(page.closePool);
+      const pool = close ?? shown(page.heroPool);
+      if (pool) {
+        // the hero's pool runs past the top of the page too: its only edge is its foot
+        const box = [-240, close ? pool.top : pool.top - 240, size.w + 240, pool.bottom];
         card[0] = ((box[0] + box[2]) / 2) * size.dpr; card[1] = (ch - (box[1] + box[3]) / 2) * size.dpr;
         card[2] = ((box[2] - box[0]) / 2) * size.dpr; card[3] = ((box[3] - box[1]) / 2) * size.dpr;
-        cardR = (wide ? 28 : 22) * size.dpr;
+        // the shallows' reach is the stylesheet's, which fades the still by the
+        // same media query (a width taken here leaves out the scrollbar)
+        const el = close ? page.closePool : page.heroPool;
+        const fade = el ? parseFloat(getComputedStyle(el).getPropertyValue("--pool-fade")) : NaN;
+        cardR = (Number.isFinite(fade) ? fade : 96) * size.dpr;
       }
     }
     // calm: the header, and every block of copy on screen
@@ -387,13 +393,17 @@ export function mount(host: HTMLElement, canvas: HTMLCanvasElement, initial: Opt
       feather[nc] = soft * size.dpr * (big ? -1 : 1);
       nc++;
     };
-    // By day no words stand on the water but the closing headline, dark on
-    // a pale pool, so nothing is held. By night: a wide page lets the light
-    // go slowly under the words; on a narrow one it stands right over them.
-    if (!opts.light) {
+    // By night: a wide page lets the light go slowly under the words; on a
+    // narrow one it stands right over them. By day the words of the hero and
+    // the close stand on the pool, and the sections between on paper.
+    hold(page.top?.getBoundingClientRect(), 70, 0);
+    nc = 1; // the first place is the bar's, whether or not there is one
+    if (opts.light) {
+      hold(ink(page.heroH), 60, 8, true);
+      for (const bit of page.heroBits) hold(bit.getBoundingClientRect(), 60, 6);
+      hold(ink(page.closeH), 90, 14, true);
+    } else {
       const soft = wide ? 280 : 90;
-      hold(page.top?.getBoundingClientRect(), 70, 0);
-      nc = 1; // the first place is the bar's, whether or not there is one
       if (wide) hold(page.heroCopy?.getBoundingClientRect(), soft, 10);
       else {
         // on one column the hero's words stand on the sunlit water: its small

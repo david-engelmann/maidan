@@ -66,7 +66,7 @@ export default function App() {
         <section className="hero">
           {/* A still of the liquid light, until the liquid takes its place */}
           <i className="journey-poster" aria-hidden="true" />
-          {/* By day the water is a pool set into the paper; this holds its place and its still */}
+          {/* By day the hero is a pool the paper meets; this holds its place and its still */}
           <i className="pool hero-pool" aria-hidden="true" />
           <div className="hero-copy">
             <p className="eyebrow">Open source<span className="eyebrow-sep"> · </span>For agent swarms and software factories</p>
