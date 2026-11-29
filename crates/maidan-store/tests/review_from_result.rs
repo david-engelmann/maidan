@@ -1,14 +1,15 @@
 //! A reviewed `example.review.result/1` with any `critical` finding, submitted
 //! by a review-skilled member, upserts a `request_changes` decision and arms
 //! `k = 1` when no requirement exists. Wrong shape / no critical / no skill →
-//! no-op. A human approve unblocks close. Both backends.
+//! no-op, and so is a thread whose task kind is `review`. A human approve
+//! unblocks close. Both backends.
 
 use maidan_fsm::ThreadAction;
 use maidan_store::test_support::SetResultClaiming;
 use maidan_store::{prelude::*, run_sqlite_migrations};
 use maidan_types::{
-    MemberKind, NewChannel, NewMember, NewThread, NewWorkspace, ReviewDecision,
-    CRITICAL_REVIEW_NOTE, EXAMPLE_REVIEW_RESULT_KIND, REVIEW_SKILL, WAITER_RESULT_SCHEMA,
+    MemberKind, NewChannel, NewMember, NewThread, NewWorkspace, ReviewDecision, TaskAttributes,
+    TaskKind, CRITICAL_REVIEW_NOTE, EXAMPLE_REVIEW_RESULT_KIND, REVIEW_SKILL, WAITER_RESULT_SCHEMA,
 };
 use serde_json::json;
 
@@ -240,6 +241,48 @@ async fn run_suite(store: &dyn Store) {
         store.review_status(t2.id).await.unwrap().required_count,
         2,
         "an existing requirement is not overwritten"
+    );
+
+    // A review thread is the review, not work under it: a critical finding
+    // in its result is about the change it reviews, so it holds nothing here
+    // and sends no change request to the reviewer.
+    let pre_review = store
+        .create_thread(NewThread {
+            channel_id: channel.id,
+            parent_thread_id: None,
+            title: Some("pre-review".into()),
+            description: None,
+            created_by: None,
+        })
+        .await
+        .expect("pre-review");
+    store
+        .set_thread_attributes(
+            pre_review.id,
+            TaskAttributes {
+                kind: TaskKind::Review,
+                ..TaskAttributes::default()
+            },
+        )
+        .await
+        .expect("review kind");
+    let none = store
+        .apply_critical_review_decision(pre_review.id, reviewer.id, &critical)
+        .await
+        .expect("apply on a review thread");
+    assert!(
+        none.is_none(),
+        "a review thread's own findings write no verdict"
+    );
+    assert!(store.list_reviews(pre_review.id).await.unwrap().is_empty());
+    assert_eq!(
+        store
+            .review_status(pre_review.id)
+            .await
+            .unwrap()
+            .required_count,
+        0,
+        "a review thread is not armed"
     );
 }
 
