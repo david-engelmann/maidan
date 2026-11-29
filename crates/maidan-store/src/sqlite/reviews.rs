@@ -6,9 +6,9 @@ use chrono::{DateTime, Utc};
 use maidan_fsm::ThreadAction;
 use maidan_types::{
     review_decision_from_waiter, review_round_cap_prompt, ApprovalGate, Event, MemberId,
-    ReviewDecision, ReviewStatus, ReviewSubmission, ReviewVerdict, ThreadId, ThreadReview,
-    ThreadReviewRequirement, WorkspaceId, CRITICAL_REVIEW_NOTE, DEFAULT_MAX_REVIEW_ROUNDS,
-    REVIEW_SKILL,
+    ReviewDecision, ReviewStatus, ReviewSubmission, ReviewVerdict, TaskKind, ThreadId,
+    ThreadReview, ThreadReviewRequirement, WorkspaceId, CRITICAL_REVIEW_NOTE,
+    DEFAULT_MAX_REVIEW_ROUNDS, REVIEW_SKILL,
 };
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -684,7 +684,10 @@ pub async fn review_status(
 /// member plus a reviewed `example.review.result/1` with any `critical` finding
 /// writes `request_changes`. If the thread has no requirement yet, this sets `k
 /// = 1` so `closed` refuses until a qualifying human approve. An existing `k`
-/// is left alone. The verdict and that `k` commit in one transaction: a failure
+/// is left alone. A thread whose task kind is `review` gets neither: its
+/// findings are about the change it reviews, and arming the review itself
+/// would hold the reviewer's own thread and send the change request to the
+/// reviewer. The verdict and that `k` commit in one transaction: a failure
 /// leaves neither, so a retry still writes the verdict instead of seeing it
 /// already given and skipping the gate.
 pub async fn apply_critical_review_decision(
@@ -705,6 +708,9 @@ pub async fn apply_critical_review_decision(
     // worker, so a verdict already given on the stored result is not given
     // twice. The check, the verdict and the close-gate arm commit together.
     let mut tx = super::tx::begin_write(pool).await?;
+    if is_review_task(&mut tx, thread_id).await? {
+        return Ok(None);
+    }
     if verdict_covers_result(&mut tx, thread_id, reviewer_id, decision).await? {
         return Ok(None);
     }
@@ -723,6 +729,20 @@ pub async fn apply_critical_review_decision(
     }
     tx.commit().await?;
     Ok(Some(review))
+}
+
+/// Whether the thread is itself a review: a seat's pre-review of a pull
+/// request or a change's second-family review child.
+async fn is_review_task(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    thread_id: ThreadId,
+) -> Result<bool, StoreError> {
+    let kind: Option<String> =
+        sqlx::query_scalar("SELECT kind FROM maidan_thread_attributes WHERE thread_id = ?")
+            .bind(thread_id.0)
+            .fetch_optional(&mut **tx)
+            .await?;
+    Ok(kind.as_deref() == Some(TaskKind::Review.as_str()))
 }
 
 /// Whether `reviewer_id`'s standing review already gives `decision` on the
