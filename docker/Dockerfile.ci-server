@@ -8,7 +8,7 @@
 # Never published.
 
 # The same runtime base as crates/maidan-server/Dockerfile.
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:7fc93aea6a9305a44f4f10d0cab0c6f5211ab24a2a97320ec75619ab149ee25e
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:92f18a7d6956f570a5ebe603c65a7d44ed936f25bed1e392456fbeb74a5ab53a
 COPY maidan-server /usr/local/bin/maidan-server
 USER nonroot:nonroot
 EXPOSE 8080
