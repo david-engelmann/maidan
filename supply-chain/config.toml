@@ -1290,9 +1290,9 @@ criteria = "safe-to-deploy"
 notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
 
 [[exemptions.serde_json]]
-version = "1.0.154"
+version = "1.0.157"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Patch bump for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (fixed in 1.0.157); no imported audit covers this version yet."
 
 [[exemptions.serde_path_to_error]]
 version = "0.1.20"
