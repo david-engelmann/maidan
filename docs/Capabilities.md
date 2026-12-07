@@ -42,6 +42,17 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v486.0.0](https://github.com/david-engelmann/maidan/releases/tag/v486.0.0) — a review's critical finding no longer holds the review itself, and 3 more
+
+The README links the HOL registry listing; advisory and dependency fixes (curve25519-dalek, serde_json, minimatch, ws, cross-spawn).
+
+- A review's critical finding no longer holds the review itself
+- cargo-deny records why the curve25519-dalek AVX-512 advisory does not apply
+- The README links the HOL registry listing
+- Dependency advisories from the first week of December
+
+`CHANGELOG.md` under `[486.0.0]` has every entry.
+
 ## [v485.0.0](https://github.com/david-engelmann/maidan/releases/tag/v485.0.0) — the landing by day is a sunlit pool
 
 The landing by day: the hero is the water, a sunlit pool across the first screen whose shallows run out onto the paper, and the close is the same pool.
