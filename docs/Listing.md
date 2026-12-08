@@ -413,12 +413,14 @@ that a plugin root's `CLAUDE.md` is not loaded as context, which is this
 repository's own guide and stays where it is. `claude_plugin_manifest` holds
 the server, the icon path and the marketplace entry.
 
-**HOL reads its listing from it.** HOL's plugin registry has no logo upload: a
-listing's icon and license come from the repository's plugin manifests, and
-the icons in the official MCP registry entry are not used. The manifest's
-`icon` is the 400×400 PNG above. `hol-plugin-release.yml` runs HOL's own
+**HOL and the manifest.** HOL's plugin registry has no logo upload. A listing
+built from a repository takes its icon and license from that repository's
+plugin manifests (westering's does), and the icons in Maidan's official MCP
+registry entry are not used. The manifest's `icon` is the 400×400 PNG above.
+Whether HOL refreshes Maidan's listing, which it imported from the registry,
+from this manifest is not yet confirmed; the first scanned release will show. `hol-plugin-release.yml` runs HOL's own
 reusable workflow, pinned by SHA, which scans the tag with HOL Guard, checks it
-with the Plugin Kit, attests the evidence on GitHub and records it on the
+with the Plugin Kit, attests the evidence on GitHub and sends it to the
 listing; HOL accepts evidence from no other workflow. `release.yml` dispatches
 it for every tag it publishes, and it runs apart from the deploy, so a scan
 finding never holds a release.

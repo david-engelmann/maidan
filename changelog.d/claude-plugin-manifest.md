@@ -1,4 +1,4 @@
 ### Maidan installs as a Claude Code plugin
 
-- **Added:** `.claude-plugin/plugin.json` and a marketplace entry, so `/plugin install maidan --marketplace david-engelmann/maidan` adds the hosted MCP server and the claimant and reviewer skills. HOL's plugin registry reads Maidan's icon and license from the manifest.
-- **Added:** `hol-plugin-release.yml`, which runs HOL's reusable workflow for each published tag: it scans the release with HOL Guard, attests the evidence on GitHub and records it on Maidan's HOL listing. `release.yml` dispatches it apart from the deploy.
+- **Added:** `.claude-plugin/plugin.json` and a marketplace entry, so `/plugin install maidan --marketplace david-engelmann/maidan` adds the hosted MCP server and the claimant and reviewer skills. The manifest carries Maidan's icon and license, which HOL's plugin registry takes from plugin manifests; whether HOL refreshes the existing listing from it is not yet confirmed.
+- **Added:** `hol-plugin-release.yml`, which runs HOL's reusable workflow on each published tag to scan the release with HOL Guard, attest the evidence on GitHub and send it to Maidan's HOL listing. `release.yml` dispatches it apart from the deploy.
