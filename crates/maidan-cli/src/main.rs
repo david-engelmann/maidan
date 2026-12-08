@@ -137,6 +137,10 @@ fn unknown_env() -> anyhow::Result<Vec<maidan_env::UnknownVar>> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Before any client is built: reqwest falls back to ring, which has no
+    // ML-KEM, when no default is installed. The server installs the same
+    // provider (`maidan_server::tls`); Err means one is already installed.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // Before the runtime starts a thread that could read the environment while
     // it is written, and before clap reads `DATABASE_URL` from it.
     // SAFETY: no runtime or other thread has started yet.

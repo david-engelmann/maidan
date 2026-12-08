@@ -120,6 +120,7 @@ pub mod suspension;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod thread_context;
+pub mod tls;
 pub mod trace_context;
 pub mod trace_redaction;
 pub mod turnstile;

@@ -87,6 +87,9 @@ fn main() -> anyhow::Result<()> {
     // is how a container health check running `maidan-server --health-check`
     // against an older binary bound the port a second time and reported the
     // container unhealthy forever.
+    // Before any client is built, so every outbound connection offers the
+    // hybrid post-quantum key exchange (see `maidan_server::tls`).
+    maidan_server::tls::install_default_provider();
     let invocation = classify_args(std::env::args().skip(1));
     if let Invocation::Unknown(arg) = &invocation {
         anyhow::bail!(
