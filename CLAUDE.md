@@ -470,8 +470,9 @@ The long version is in [`docs/Operations.md`](docs/Operations.md).
 - **A release record moves every deploy pin in its own commit** (Helm prod
   values for both charts, the stack's twice: server and `maidan-postgres`;
   the quickstart compose file and Dockerfile's `MAIDAN_VERSION`, the prod
-  kustomize overlay, the listings, the install commands in `docs/Quickstart.md`,
-  `docs/Production.md` and `docs/Pi.md`). `scripts/release-record.sh` does it
+  kustomize overlay, the listings, the four plugin manifests' `version`, the
+  install commands in `docs/Quickstart.md`, `docs/Production.md` and
+  `docs/Pi.md`). `scripts/release-record.sh` does it
   and the `cut release` workflow runs it; a new pin goes in its list and in
   `scripts/check-deploy-pins.sh`, which goes red (the `deploy pins` job) while
   any pin differs from the release the tree records. Never write a release

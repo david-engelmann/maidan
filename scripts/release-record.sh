@@ -147,12 +147,24 @@ pins = [
     "listings/docker/server.yaml",
     "listings/registry/server.json",
     "listings/toolhive/server.json",
+    ".claude-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+    "plugin.json",
+    "gemini-extension.json",
 ]
+# These carry the release without its v as their own version.
+bare_version = {
+    "listings/registry/server.json",
+    ".claude-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+    "plugin.json",
+    "gemini-extension.json",
+}
 old_re = re.compile(re.escape(old) + r"(?![0-9])")
 for path in pins:
     def move(text):
         text = old_re.sub(tag, text)
-        if path == "listings/registry/server.json":
+        if path in bare_version:
             text = text.replace(f'"version": "{old[1:]}"', f'"version": "{version}"')
         return text
 

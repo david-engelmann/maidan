@@ -425,6 +425,22 @@ listing; HOL accepts evidence from no other workflow. `release.yml` dispatches
 it for every tag it publishes, and it runs apart from the deploy, so a scan
 finding never holds a release.
 
+**What the scan covers.** HOL Guard scans the whole checkout, so
+`.plugin-scanner.toml` scopes it to the plugin: its `ignore_paths` leave out
+the server, console, deploy files and scripts, which the plugin does not
+install and whose test fixtures the secret rule matches, and its
+`[plugin_kit] exclude_paths` leaves out `examples/`, whose skills are the
+sources of the `skills/` copies and would otherwise count as duplicates. The
+first scan, of `v488.0.0`, had neither and failed the Plugin Kit check (grade
+C, 118 findings, all fixtures or dev defaults); the same tree with the file
+checks clean at grade A. The evidence HOL records names the plugin manifest's
+version, so the four manifests (`.claude-plugin/plugin.json`,
+`.cursor-plugin/plugin.json`, `plugin.json`, `gemini-extension.json`) carry
+the release as their version, moved by the release record with the other
+pins; at `0.1.0` HOL filed the scan as a version the registry never lists.
+The evidence carries no icon, so whether the listing's logo follows is still
+up to HOL.
+
 ## Glama
 
 Glama lists Maidan twice. The server listing
