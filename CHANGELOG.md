@@ -7,6 +7,28 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [486.0.0] — 2026-12-07
+
+The README links the HOL registry listing; advisory and dependency fixes (curve25519-dalek, serde_json, minimatch, ws, cross-spawn).
+
+### A review's critical finding no longer holds the review itself
+
+- **Fixed:** A critical finding in the result of a thread whose task kind is `review` (a seat's pre-review of a pull request, or a change's second-family review child) no longer writes a `request_changes` on that thread or makes its close need an approval. The finding is about the change under review. Holding the review thread kept it in `in_review`, sent the change request to the reviewer, and made a same-head resend look like a duplicate of a live thread.
+
+### cargo-deny records why the curve25519-dalek AVX-512 advisory does not apply
+
+- **Security:** RUSTSEC-2026-0620 (curve25519-dalek's AVX-512 backend) is ignored with its reason: in 4.1.3 that backend compiles only on a nightly rustc, and every Maidan build uses the pinned stable toolchain.
+- **Fixed:** `pin-project-lite` 0.2.17 was yanked; the lockfile takes 0.2.19 (exempted in `supply-chain/` like the version before it).
+
+### The README links the HOL registry listing
+
+- **Added:** a README badge for Maidan's listing in the HOL plugin registry, beside the Glama one. It shows the listing's version and scan state and links to the listing.
+
+### Dependency advisories from the first week of December
+
+- **Security:** `serde_json` moves to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650) in the root and fuzz lockfiles. The console and landing pin `minimatch` 11.0.10 and take `cross-spawn` 7.1.2, the Workers' dev server pins `ws` 8.23.1, and the MCP SDK client check takes `cross-spawn` 7.1.2.
+- **Changed:** the OSV scan accepts RUSTSEC-2026-0620 in `fuzz/Cargo.lock` for the reason `deny.toml` gives, which now names the fix (curve25519-dalek 5.1.0) that ed25519-dalek 2 cannot take yet.
+
 ## [485.0.0] — 2026-11-28
 
 The landing by day: the hero is the water, a sunlit pool across the first screen whose shallows run out onto the paper, and the close is the same pool.
