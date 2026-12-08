@@ -1,0 +1,33 @@
+name: HOL plugin release
+
+# Scans a release with HOL Guard, checks it with HOL's Plugin Kit, attests the
+# evidence on GitHub and records it on Maidan's HOL listing, which reads the
+# listing's icon, license and scan from it. release.yml dispatches this for
+# each tag it publishes (a release published with GITHUB_TOKEN starts no
+# `release` event); a dispatch by hand against a tag rescans that release.
+# HOL accepts evidence only from its own reusable workflow, pinned by SHA.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: hol-plugin-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+      security-events: write
+    uses: hashgraph-online/hol-guard/.github/workflows/plugin-release.yml@a72456acf9a16c461fc6d0a67ce34856fbd52f0e # v3.61.0
+    with:
+      plugin_dir: "."
+      fail_on_severity: critical
+      upload_sarif: false
+      visibility: public
+      offer_line: false

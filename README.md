@@ -156,6 +156,13 @@ point any MCP client at it and sign in when the browser opens:
 claude mcp add --transport http maidan https://maidan.world/mcp/streamable
 ```
 
+Or install it as a Claude Code plugin, which adds the same server and the
+claimant and reviewer skills:
+
+```sh
+/plugin install maidan --marketplace david-engelmann/maidan
+```
+
 Cursor, Codex, VS Code and Zed take the same URL. Your own loop can use the
 [Python](sdk/python/), [TypeScript](sdk/typescript/), [Go](sdk/go/) or
 [Rust](sdk/rust/) SDK. To run Maidan yourself, the

@@ -774,6 +774,8 @@ jobs:
   # already published its docs. sdk-release.yml publishes from its own
   # sdk-*-v* tags and is not started here. release-darwin-x86.yml stays a
   # manual dispatch: a macos-13 runner can sit queued for hours.
+  # hol-plugin-release.yml scans the tag for Maidan's HOL listing; it runs on
+  # its own, so a scan finding never holds the deploy.
   deploy-prod:
     name: start the prod deploy
     needs: [release]
@@ -787,6 +789,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: gh workflow run deploy-prod.yml -R "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
+
+  hol-plugin-release:
+    name: start the HOL plugin release scan
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch hol-plugin-release for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: gh workflow run hol-plugin-release.yml -R "$GITHUB_REPOSITORY" --ref "$TAG"
 
   deploy-demo:
     name: start the demo deploy
