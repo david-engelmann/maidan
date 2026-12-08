@@ -27,6 +27,7 @@ maidan-bus = { path = "../maidan-bus" }
 maidan-env = { path = "../maidan-env" }
 clap = { version = "4", features = ["derive", "env"] }
 sqlx.workspace = true
+rustls.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
