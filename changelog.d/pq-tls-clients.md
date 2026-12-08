@@ -1,3 +1,0 @@
-### Outbound connections offer post-quantum key exchange
-
-- **Security:** outbound TLS connections from the server and the CLI (the database, the object store, key custody, webhooks, providers, mail) now offer the hybrid X25519MLKEM768 key exchange first. A connection that agrees on it is protected against a quantum computer decrypting recorded traffic later; a peer without ML-KEM still connects over classical X25519. Both binaries install the aws-lc-rs provider before they build a client, and sqlx and the AWS SDK clients are built on it, so none of them falls back to ring, which has no ML-KEM. The Rust SDK and the OTLP exporter are not covered yet.
