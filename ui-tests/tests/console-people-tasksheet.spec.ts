@@ -125,8 +125,11 @@ test.describe("people on a phone", () => {
     const button = page.getByRole("button", { name: "Message" });
     await expect(button).toBeVisible();
     const box = await button.boundingBox();
-    expect(box && box.height).toBeGreaterThanOrEqual(44);
-    expect(box && box.width).toBeGreaterThanOrEqual(44);
+    // Chromium can report a 44px min-height as 43.99997 here; that is
+    // float rounding in the box, not a short target.
+    const px = (n: number | undefined) => Math.round((n ?? 0) * 100) / 100;
+    expect(px(box?.height)).toBeGreaterThanOrEqual(44);
+    expect(px(box?.width)).toBeGreaterThanOrEqual(44);
     await noOverflow(page);
     await axeClean(page, ".member-detail");
   });
