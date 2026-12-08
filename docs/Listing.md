@@ -396,6 +396,33 @@ they are the maintainer's and are not in this repository.
 **Logo.** `docs/assets/listing/maidan-icon-400.png`, by relative path, as the
 reference prefers.
 
+## The Claude Code package and HOL
+
+`.claude-plugin/plugin.json` at the repository root is the Claude Code plugin,
+and `.claude-plugin/marketplace.json` offers it from this repository:
+
+```sh
+/plugin install maidan --marketplace david-engelmann/maidan
+```
+
+It adds one MCP server, the hosted one at `https://maidan.world/mcp/streamable`,
+which Claude Code signs the user in to in the browser, so the manifest carries
+no header, token or variable. The claimant and reviewer skills under `skills/`
+come with it. `claude plugin validate .` passes; `--strict` adds one warning,
+that a plugin root's `CLAUDE.md` is not loaded as context, which is this
+repository's own guide and stays where it is. `claude_plugin_manifest` holds
+the server, the icon path and the marketplace entry.
+
+**HOL reads its listing from it.** HOL's plugin registry has no logo upload: a
+listing's icon and license come from the repository's plugin manifests, and
+the icons in the official MCP registry entry are not used. The manifest's
+`icon` is the 400×400 PNG above. `hol-plugin-release.yml` runs HOL's own
+reusable workflow, pinned by SHA, which scans the tag with HOL Guard, checks it
+with the Plugin Kit, attests the evidence on GitHub and records it on the
+listing; HOL accepts evidence from no other workflow. `release.yml` dispatches
+it for every tag it publishes, and it runs apart from the deploy, so a scan
+finding never holds a release.
+
 ## Glama
 
 Glama lists Maidan twice. The server listing

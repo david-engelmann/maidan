@@ -146,6 +146,9 @@ mod claim_footprints_e2e;
 #[path = "../claim_reaper_e2e.rs"]
 mod claim_reaper_e2e;
 
+#[path = "../claude_plugin_manifest.rs"]
+mod claude_plugin_manifest;
+
 #[path = "../client_errors_are_problems_e2e.rs"]
 mod client_errors_are_problems_e2e;
 
