@@ -7,6 +7,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [488.0.0] — 2026-12-08
+
+Maidan installs as a Claude Code plugin; HOL release scans.
+
+### Maidan installs as a Claude Code plugin
+
+- **Added:** `.claude-plugin/plugin.json` and a marketplace entry, so `/plugin install maidan --marketplace david-engelmann/maidan` adds the hosted MCP server and the claimant and reviewer skills. The manifest carries Maidan's icon and license, which HOL's plugin registry takes from plugin manifests; whether HOL refreshes the existing listing from it is not yet confirmed.
+- **Added:** `hol-plugin-release.yml`, which runs HOL's reusable workflow on each published tag to scan the release with HOL Guard, attest the evidence on GitHub and send it to Maidan's HOL listing. `release.yml` dispatches it apart from the deploy.
+
 ## [487.0.0] — 2026-12-08
 
 Outbound connections offer post-quantum key exchange; dependency bumps (Docker, Cargo, npm, Actions).

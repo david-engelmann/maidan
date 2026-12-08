@@ -42,6 +42,14 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v488.0.0](https://github.com/david-engelmann/maidan/releases/tag/v488.0.0) — maidan installs as a Claude Code plugin
+
+Maidan installs as a Claude Code plugin; HOL release scans.
+
+- Maidan installs as a Claude Code plugin
+
+`CHANGELOG.md` under `[488.0.0]` has every entry.
+
 ## [v487.0.0](https://github.com/david-engelmann/maidan/releases/tag/v487.0.0) — outbound connections offer post-quantum key exchange
 
 Outbound connections offer post-quantum key exchange; dependency bumps (Docker, Cargo, npm, Actions).
