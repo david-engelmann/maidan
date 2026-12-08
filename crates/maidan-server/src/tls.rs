@@ -90,4 +90,36 @@ mod tests {
             );
         }
     }
+
+    /// reqwest and lettre read the process default when they build a client,
+    /// so the install has to stay in each `main`, ahead of the runtime that
+    /// builds them; without it they fall back to ring.
+    #[test]
+    fn both_binaries_install_the_provider_before_their_runtime_starts() {
+        for (path, source, install) in [
+            (
+                "maidan-server/src/main.rs",
+                include_str!("main.rs"),
+                "maidan_server::tls::install_default_provider();",
+            ),
+            (
+                "maidan-cli/src/main.rs",
+                include_str!("../../maidan-cli/src/main.rs"),
+                "rustls::crypto::aws_lc_rs::default_provider().install_default();",
+            ),
+        ] {
+            let main = source.find("fn main(").unwrap_or(usize::MAX);
+            let body = source.get(main..).unwrap_or_default();
+            let installed = body.find(install);
+            let runtime = body.find("tokio::runtime::Builder");
+            assert!(
+                installed.is_some(),
+                "{path}: main no longer installs the provider"
+            );
+            assert!(
+                installed < runtime,
+                "{path}: the provider is installed after the runtime starts"
+            );
+        }
+    }
 }
