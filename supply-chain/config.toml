@@ -56,8 +56,9 @@ version = "3.0.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.anyhow]]
-version = "1.0.104"
+version = "1.0.105"
 criteria = "safe-to-deploy"
+notes = "Patch bump from the weekly Dependabot cargo group. Source diff from 1.0.104 read: one new unsafe fn (boxed_reallocate_boxed) that follows the vtable pattern the crate already uses, and one NonNull::new_unchecked replaced by the safe NonNull::from."
 
 [[exemptions.arc-swap]]
 version = "1.9.1"
@@ -172,9 +173,9 @@ version = "1.16.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-smithy-runtime-api]]
-version = "1.22.0"
+version = "1.22.1"
 criteria = "safe-to-deploy"
-notes = "Bump from the weekly Dependabot cargo group. The source diff from 1.21.0 was read: one new BehaviorVersion (v2026_11_17) and the deprecation of the one before it, nothing else."
+notes = "Patch bump from the weekly Dependabot cargo group. Source diff from 1.22.0 read: a header-parsing change in src/http/header_parse.rs, no unsafe, no new I/O."
 
 [[exemptions.aws-smithy-runtime-api-macros]]
 version = "1.2.0"
@@ -186,9 +187,9 @@ version = "1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-smithy-types]]
-version = "1.9.4"
+version = "1.10.0"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Minor bump from the weekly Dependabot cargo group. Source diff from 1.9.4 read: document (de)serialization and byte-stream changes, no new unsafe (two blocks before and after), no new I/O; rust-version 1.94.1, within the pinned toolchain."
 
 [[exemptions.aws-smithy-xml]]
 version = "0.64.0"
@@ -737,6 +738,11 @@ criteria = "safe-to-deploy"
 version = "1.9.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.indexmap]]
+version = "2.14.2"
+criteria = "safe-to-deploy"
+notes = "Patch bump from the weekly Dependabot cargo group (2.14.0 was covered by an imported audit). Source diff read: one raw-pointer unsafe block removed, a lint renamed, no new unsafe or I/O."
+
 [[exemptions.ipnet]]
 version = "2.12.0"
 criteria = "safe-to-deploy"
@@ -770,8 +776,9 @@ version = "0.3.98"
 criteria = "safe-to-deploy"
 
 [[exemptions.lettre]]
-version = "0.11.24"
+version = "0.11.25"
 criteria = "safe-to-deploy"
+notes = "Patch bump from the weekly Dependabot cargo group. Source diff from 0.11.24 read: address, message and DKIM changes and examples, no new unsafe, no new I/O."
 
 [[exemptions.libc]]
 version = "0.2.186"
