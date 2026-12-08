@@ -63,7 +63,7 @@ impl AwsKmsCustody {
         use aws_smithy_http_client::tls;
         let https = aws_smithy_http_client::Builder::new()
             .tls_provider(tls::Provider::Rustls(
-                tls::rustls_provider::CryptoMode::Ring,
+                tls::rustls_provider::CryptoMode::AwsLc,
             ))
             .build_https();
         let shared = aws_config::defaults(aws_config::BehaviorVersion::latest())
