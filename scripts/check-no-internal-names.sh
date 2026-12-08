@@ -19,6 +19,10 @@
 #   is also part of ordinary words can be listed here. Lockfiles are skipped
 #   because their hashes and package names are not prose.
 #
+# A lockfile's integrity hashes (`sha512-<base64>`) are dropped before the
+# substring scan: base64 is random letters, and one spelled a listed name
+# inside a hash of a third-party package (#2547).
+#
 # A hit prints its file and line and fails. To add a name to either list:
 #   printf %s 'name' | tr '[:upper:]' '[:lower:]' | shasum -a 256
 # and prepend its length. Don't list a word with a common meaning (one the
@@ -94,6 +98,7 @@ def token_in(run):
     return False
 
 LOCKFILES = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|[^/]*\.lock)$")
+INTEGRITY = re.compile(r"\bsha(?:1|256|384|512)-[a-z0-9+/]+=*")
 
 seen_names = {}
 seen_tokens = {}
@@ -107,8 +112,11 @@ for path in paths:
         continue  # a submodule or a file deleted in the work tree
     if b"\0" in data[:8192]:
         continue  # binary
-    check_tokens = not LOCKFILES.search(path)
+    lockfile = bool(LOCKFILES.search(path))
+    check_tokens = not lockfile
     text = data.decode("utf-8", errors="ignore").lower()
+    if lockfile:
+        text = INTEGRITY.sub("", text)
     for number, line in enumerate(text.splitlines(), 1):
         hit = False
         for run in re.findall(r"[a-z0-9]+", line):
