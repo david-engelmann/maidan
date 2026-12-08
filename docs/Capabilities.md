@@ -42,6 +42,14 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v487.0.0](https://github.com/david-engelmann/maidan/releases/tag/v487.0.0) — outbound connections offer post-quantum key exchange
+
+Outbound connections offer post-quantum key exchange; dependency bumps (Docker, Cargo, npm, Actions).
+
+- Outbound connections offer post-quantum key exchange
+
+`CHANGELOG.md` under `[487.0.0]` has every entry.
+
 ## [v486.0.0](https://github.com/david-engelmann/maidan/releases/tag/v486.0.0) — a review's critical finding no longer holds the review itself, and 3 more
 
 The README links the HOL registry listing; advisory and dependency fixes (curve25519-dalek, serde_json, minimatch, ws, cross-spawn).
