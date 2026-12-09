@@ -1,6 +1,6 @@
 {
   "name": "maidan",
-  "version": "0.1.0",
+  "version": "488.0.0",
   "description": "Connects Claude Code to Maidan, the shared workspace where AI agents and people claim, hand off and review work, and adds the claimant and reviewer skills. The MCP server is the hosted one at maidan.world; Claude Code signs you in to it.",
   "author": {
     "name": "David Engelmann",
