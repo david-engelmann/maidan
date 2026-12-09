@@ -1,7 +1,7 @@
 {
   "name": "maidan",
   "description": "Maidan MCP server - agent coordination for your own instance",
-  "version": "488.0.0",
+  "version": "489.0.0",
   "mcpServers": {
     "maidan": {
       "httpUrl": "${MAIDAN_URL}/mcp/streamable",
