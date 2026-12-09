@@ -23,6 +23,8 @@
 #                                         cli,postgres}:vN.N.N and MAIDAN_TAG=vN.N.N
 #   docs/Pi.md                            its image pins, MAIDAN_TAG=vN.N.N and the
 #                                         release link the native install downloads
+#   .claude-plugin/plugin.json, .cursor-plugin/plugin.json, plugin.json,
+#   gemini-extension.json                 their version, the release without its v
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -120,6 +122,14 @@ pin listings/docker/server.yaml 0 "${image}"
 registry_version="$(grep -oE '^  "version": "[0-9]+\.[0-9]+\.[0-9]+"' listings/registry/server.json | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
 [[ "v${registry_version}" == "$expected" ]] || \
   failures+=("listings/registry/server.json version is ${registry_version:-missing}, not ${expected#v}")
+# The plugin manifests carry the release as their version, so a HOL checked
+# release of a tag is the version the registry lists rather than a separate
+# 0.1.0 it never matches.
+for manifest in .claude-plugin/plugin.json .cursor-plugin/plugin.json plugin.json gemini-extension.json; do
+  manifest_version="$(grep -oE '^  "version": "[0-9]+\.[0-9]+\.[0-9]+"' "$manifest" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
+  [[ "v${manifest_version}" == "$expected" ]] || \
+    failures+=("${manifest} version is ${manifest_version:-missing}, not ${expected#v}")
+done
 pin docs/Pi.md 0 "${image}"
 pin docs/Pi.md 1 "^MAIDAN_TAG=${v}$"
 pin docs/Pi.md 1 "releases/tag/${v}"

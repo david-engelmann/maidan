@@ -1,7 +1,7 @@
 {
   "name": "maidan",
   "description": "Maidan worker MCP server for Cursor: claim, do and hand back tasks in your own Maidan instance. Worker-only; approvals happen in the Maidan console.",
-  "version": "0.1.0",
+  "version": "488.0.0",
   "author": { "name": "David Engelmann" },
   "homepage": "https://github.com/david-engelmann/maidan",
   "repository": "https://github.com/david-engelmann/maidan",
