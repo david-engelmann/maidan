@@ -1282,19 +1282,19 @@ version = "2.17.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "1.0.229 was yanked on 2026-12-08; 1.0.230 is its replacement (inherent impls lose #[automatically_derived], serde_derive moves to syn 3, already locked). No imported audit covers this version yet."
 
 [[exemptions.serde_core]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "1.0.229 was yanked on 2026-12-08; 1.0.230 is its replacement (inherent impls lose #[automatically_derived], serde_derive moves to syn 3, already locked). No imported audit covers this version yet."
 
 [[exemptions.serde_derive]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "1.0.229 was yanked on 2026-12-08; 1.0.230 is its replacement (inherent impls lose #[automatically_derived], serde_derive moves to syn 3, already locked). No imported audit covers this version yet."
 
 [[exemptions.serde_json]]
 version = "1.0.157"
