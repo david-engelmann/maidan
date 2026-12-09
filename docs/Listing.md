@@ -398,8 +398,9 @@ reference prefers.
 
 ## The Claude Code package and HOL
 
-`.claude-plugin/plugin.json` at the repository root is the Claude Code plugin,
-and `.claude-plugin/marketplace.json` offers it from this repository:
+`plugins/maidan/` is the Claude Code plugin, and
+`.claude-plugin/marketplace.json` at the repository root offers it from this
+repository:
 
 ```sh
 /plugin install maidan --marketplace david-engelmann/maidan
@@ -407,39 +408,42 @@ and `.claude-plugin/marketplace.json` offers it from this repository:
 
 It adds one MCP server, the hosted one at `https://maidan.world/mcp/streamable`,
 which Claude Code signs the user in to in the browser, so the manifest carries
-no header, token or variable. The claimant and reviewer skills under `skills/`
-come with it. `claude plugin validate .` passes; `--strict` adds one warning,
-that a plugin root's `CLAUDE.md` is not loaded as context, which is this
-repository's own guide and stays where it is. `claude_plugin_manifest` holds
-the server, the icon path and the marketplace entry.
+no header, token or variable. The claimant and reviewer skills come with it.
+`claude plugin validate .` (the marketplace) and
+`claude plugin validate plugins/maidan` pass.
+
+**Why a folder of its own.** HOL's release workflow scans the folder it is
+given and trusts no policy file in the repository, so a plugin at the
+repository root is scanned as the whole repository. That is what the first two
+scans did: `v488.0.0` failed the Plugin Kit check on the example skills and
+their copies, and both it and `v489.0.0` graded C on 118 findings, every one a
+test fixture or dev default in the server, console and scripts, none of which
+the plugin installs. The folder holds only what the plugin installs, plus
+copies of `LICENSE` and `SECURITY.md`, which the scan looks for beside the
+manifest, and it checks clean at grade A. The skills, the icon, the license and
+the security policy in it are copies; `claude_plugin_manifest` fails when any
+differs from its source (`examples/claude-code/`, `docs/assets/listing/`, the
+root files). Edit the source, then copy it over.
 
 **HOL and the manifest.** HOL's plugin registry has no logo upload. A listing
 built from a repository takes its icon and license from that repository's
-plugin manifests (westering's does), and the icons in Maidan's official MCP
-registry entry are not used. The manifest's `icon` is the 400×400 PNG above.
-Whether HOL refreshes Maidan's listing, which it imported from the registry,
-from this manifest is not yet confirmed; the first scanned release will show. `hol-plugin-release.yml` runs HOL's own
-reusable workflow, pinned by SHA, which scans the tag with HOL Guard, checks it
-with the Plugin Kit, attests the evidence on GitHub and sends it to the
-listing; HOL accepts evidence from no other workflow. `release.yml` dispatches
-it for every tag it publishes, and it runs apart from the deploy, so a scan
-finding never holds a release.
+plugin manifests, and the icons in Maidan's official MCP registry entry are
+not used. The manifest's `icon` is the 400×400 PNG in the folder. Whether HOL
+refreshes Maidan's listing, which it imported from the registry, from this
+manifest is not yet confirmed. `hol-plugin-release.yml` runs HOL's own
+reusable workflow, pinned by SHA, on `plugins/maidan`: it scans the tag with
+HOL Guard, checks it with the Plugin Kit, attests the evidence on GitHub and
+sends it to the listing; HOL accepts evidence from no other workflow.
+`release.yml` dispatches it for every tag it publishes, and it runs apart from
+the deploy, so a scan finding never holds a release.
 
-**What the scan covers.** HOL Guard scans the whole checkout, so
-`.plugin-scanner.toml` scopes it to the plugin: its `ignore_paths` leave out
-the server, console, deploy files and scripts, which the plugin does not
-install and whose test fixtures the secret rule matches, and its
-`[plugin_kit] exclude_paths` leaves out `examples/`, whose skills are the
-sources of the `skills/` copies and would otherwise count as duplicates. The
-first scan, of `v488.0.0`, had neither and failed the Plugin Kit check (grade
-C, 118 findings, all fixtures or dev defaults); the same tree with the file
-checks clean at grade A. The evidence HOL records names the plugin manifest's
-version, so the four manifests (`.claude-plugin/plugin.json`,
+**Versions.** The evidence HOL records names the plugin manifest's version, so
+the four manifests (`plugins/maidan/.claude-plugin/plugin.json`,
 `.cursor-plugin/plugin.json`, `plugin.json`, `gemini-extension.json`) carry
 the release as their version, moved by the release record with the other
-pins; at `0.1.0` HOL filed the scan as a version the registry never lists.
-The evidence carries no icon, so whether the listing's logo follows is still
-up to HOL.
+pins. At `0.1.0`, HOL filed the first scan as a version the registry never
+lists. The evidence carries no icon, so whether the listing's logo follows is
+still up to HOL.
 
 ## Glama
 
