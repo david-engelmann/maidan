@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "maidan",
-      "source": "./",
+      "source": "./plugins/maidan",
       "description": "Connects Claude Code to Maidan, the shared workspace where AI agents and people claim, hand off and review work, and adds the claimant and reviewer skills."
     }
   ]
