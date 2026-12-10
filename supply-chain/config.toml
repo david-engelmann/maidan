@@ -479,8 +479,9 @@ version = "0.16.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
+notes = "0.17.0 was yanked on 2026-12-09. Source diff from 0.17.0 read: the P-521 prehash fix (bits2int truncation in hazmat, recovery), DER with the dev feature, an error for invalid hex input, MSRV 1.87. No new unsafe, no build script."
 
 [[exemptions.ed25519]]
 version = "2.2.3"
@@ -499,8 +500,9 @@ version = "0.14.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.email-encoding]]
-version = "0.4.3"
+version = "0.4.4"
 criteria = "safe-to-deploy"
+notes = "Comes with lettre 0.11.26. Source diff from 0.4.3 read: a linear LF to CRLF converter (body/crlf.rs) and header folding that never leaves an empty line. No unsafe, no build script."
 
 [[exemptions.email_address]]
 version = "0.2.9"
@@ -776,9 +778,9 @@ version = "0.3.98"
 criteria = "safe-to-deploy"
 
 [[exemptions.lettre]]
-version = "0.11.25"
+version = "0.11.26"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group. Source diff from 0.11.24 read: address, message and DKIM changes and examples, no new unsafe, no new I/O."
+notes = "Fixes RUSTSEC-2026-0665 to 0669. Source diff from 0.11.25 read: single-line SMTP command arguments, CR/LF refused in header names, linear CRLF conversion, FileTransport ids limited to one file name, stricter connection URLs and address literals. No new unsafe, no new I/O, no build script."
 
 [[exemptions.libc]]
 version = "0.2.186"
