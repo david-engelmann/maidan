@@ -24,9 +24,22 @@ async fn workspace_with_member(store: &dyn Store, name: &str) -> maidan_types::M
 }
 
 async fn append_event_at(store: &dyn Store, member: &maidan_types::Member, days_ago: i64) -> i64 {
+    append_event_on(
+        store,
+        member,
+        chrono::Utc::now() - chrono::Duration::days(days_ago),
+    )
+    .await
+}
+
+async fn append_event_on(
+    store: &dyn Store,
+    member: &maidan_types::Member,
+    occurred_at: chrono::DateTime<chrono::Utc>,
+) -> i64 {
     store
         .append_event(&Event::MemberJoined {
-            occurred_at: chrono::Utc::now() - chrono::Duration::days(days_ago),
+            occurred_at,
             workspace_id: member.workspace_id,
             member: member.clone(),
         })
@@ -337,8 +350,14 @@ async fn sqlite_cursor_later_the_same_day_still_holds_the_retention_floor() {
     run_sqlite_migrations(&pool).await.expect("migrate");
     let store = SqliteStore::for_tests(pool.clone());
     let member = workspace_with_member(&store, "cursor-day").await;
-    let delivered = append_event_at(&store, &member, 100).await;
-    let pending = append_event_at(&store, &member, 100).await;
+    // The cutoff below is a fixed date, so the events are too: "100 days ago"
+    // passed the cutoff's day on 2026-12-10 and kept the event this test
+    // expects pruned.
+    let before_cutoff = chrono::DateTime::parse_from_rfc3339("2026-08-01T00:00:00+00:00")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let delivered = append_event_on(&store, &member, before_cutoff).await;
+    let pending = append_event_on(&store, &member, before_cutoff).await;
     store
         .advance_delivery_cursor("consumer-day", member.workspace_id, delivered)
         .await
