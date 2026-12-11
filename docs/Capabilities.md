@@ -42,6 +42,15 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v490.0.0](https://github.com/david-engelmann/maidan/releases/tag/v490.0.0) — the Claude Code plugin has its own folder, and 1 more
+
+The Claude Code plugin has its own folder, so HOL scans only the plugin; lettre and ecdsa security releases.
+
+- The Claude Code plugin has its own folder
+- lettre and ecdsa security releases
+
+`CHANGELOG.md` under `[490.0.0]` has every entry.
+
 ## [v489.0.0](https://github.com/david-engelmann/maidan/releases/tag/v489.0.0) — HOL plugin scan scope
 
 HOL's release scan covers what the plugin installs; serde past a yanked release.
