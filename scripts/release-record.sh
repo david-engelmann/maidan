@@ -147,7 +147,7 @@ pins = [
     "listings/docker/server.yaml",
     "listings/registry/server.json",
     "listings/toolhive/server.json",
-    ".claude-plugin/plugin.json",
+    "plugins/maidan/.claude-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
     "plugin.json",
     "gemini-extension.json",
@@ -155,7 +155,7 @@ pins = [
 # These carry the release without its v as their own version.
 bare_version = {
     "listings/registry/server.json",
-    ".claude-plugin/plugin.json",
+    "plugins/maidan/.claude-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
     "plugin.json",
     "gemini-extension.json",

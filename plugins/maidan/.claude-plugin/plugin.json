@@ -17,7 +17,7 @@
     "code-review",
     "tasks"
   ],
-  "icon": "./docs/assets/listing/maidan-icon-400.png",
+  "icon": "./assets/maidan-icon-400.png",
   "mcpServers": {
     "maidan": {
       "type": "http",
