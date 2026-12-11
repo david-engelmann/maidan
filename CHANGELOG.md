@@ -7,6 +7,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [490.0.0] — 2026-12-11
+
+The Claude Code plugin has its own folder, so HOL scans only the plugin; lettre and ecdsa security releases.
+
+### The Claude Code plugin has its own folder
+
+- **Changed:** the Claude Code plugin moved to `plugins/maidan/`, and the root `.claude-plugin/marketplace.json` offers it from there; the install command is unchanged. HOL's release workflow scans the folder it is given and no repository policy, so at the root it graded the whole repository (C, on 118 test fixtures the plugin does not install). The folder holds the manifest, the two skills, the icon, and copies of the license and security policy, checks clean at grade A, and `claude_plugin_manifest` holds every copy to its source.
+- **Removed:** `.plugin-scanner.toml`, which HOL's release scan does not read.
+
+### lettre and ecdsa security releases
+
+- **Security:** lettre 0.11.26 fixes RUSTSEC-2026-0665 to 0669. The one on a path Maidan uses is RUSTSEC-2026-0666: notification mail passes its body to lettre as a `String`, the case whose line-ending conversion took time quadratic in the number of lines. The others (SMTP command and header-name injection, `FileTransport` path traversal, wasm MIME boundaries) are in parts of lettre Maidan does not call with untrusted input.
+- **Changed:** ecdsa 0.17.1 replaces the yanked 0.17.0 under p256; its fix is for P-521, which Maidan does not use.
+
 ## [489.0.0] — 2026-12-09
 
 HOL's release scan covers what the plugin installs; serde past a yanked release.
