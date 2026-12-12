@@ -138,13 +138,16 @@ pub fn briefed_head(description: &str) -> Option<String> {
 }
 
 /// The family a `result_kind` names before its first `.`
-/// (`deepseek.redteam/1` is `deepseek`), when that is a family Maidan knows.
+/// (`deepseek.redteam/1` is `deepseek`), when that is a family Maidan knows
+/// or one of the words [`PROVIDER_FAMILIES`] names it by. A Codex seat
+/// writes `codex.redteam/1` and reports its usage after its result, so its
+/// pre-review status is decided before any usage names its family.
 pub fn family_from_result_kind(result_kind: &str) -> Option<&'static str> {
     let (prefix, _) = result_kind.split_once('.')?;
     PROVIDER_FAMILIES
         .iter()
+        .find(|(family, words, _)| *family == prefix || words.contains(&prefix))
         .map(|(family, _, _)| *family)
-        .find(|family| *family == prefix)
 }
 
 /// A name the gate's pattern can carry: an ASCII letter or digit, then
@@ -619,6 +622,12 @@ mod tests {
             Some("deepseek")
         );
         assert_eq!(family_from_result_kind("openai.review/2"), Some("openai"));
+        assert_eq!(family_from_result_kind("codex.redteam/1"), Some("openai"));
+        assert_eq!(
+            family_from_result_kind("claude.review/1"),
+            Some("anthropic")
+        );
+        assert_eq!(family_from_result_kind("Codex.redteam/1"), None);
         assert_eq!(family_from_result_kind("example.review.result/1"), None);
         assert_eq!(family_from_result_kind("deepseek"), None);
         assert_eq!(family_from_result_kind("DeepSeek.redteam/1"), None);
