@@ -469,8 +469,8 @@ async fn ended_reason(
 }
 
 /// The reporter's own provider family: from its latest usage record on the
-/// thread, paid by the thread's workspace, else from the `result_kind`
-/// prefix. Not the thread's `review_family`: that label names the first
+/// thread, paid by the thread's workspace, else from what the result
+/// declares ([`declared_family`]). Not the thread's `review_family`: that label names the first
 /// family that is not the author's, which says nothing about who reviewed.
 async fn reporter_family(
     state: &AppState,
@@ -491,16 +491,29 @@ async fn reporter_family(
         .and_then(|record| {
             maidan_types::provider_family(record.evidence.provider.as_deref(), &record.stamp.model)
         })
-        .or_else(|| family_from_result_kind(&waiter.result_kind))
+        .or_else(|| declared_family(&stored.result, &waiter.result_kind))
         .ok_or_else(|| {
             warning(
                 PRE_REVIEW_FAMILY_UNKNOWN,
                 &format!(
-                    "no usage by the reporter names one and `{}` does not",
+                    "no usage by the reporter names one and neither its served nor `{}` does",
                     waiter.result_kind
                 ),
             )
         })
+}
+
+/// The family a result names for itself before any usage does: the one its
+/// `served` declares, else its `result_kind`'s. A harness word in the kind
+/// (`claude`, `codex`) names the harness, which can drive another family's
+/// model, so a `served` that names one family wins over it, and one that
+/// names several names none.
+fn declared_family(result: &serde_json::Value, result_kind: &str) -> Option<&'static str> {
+    match maidan_types::served_families(result).as_slice() {
+        [] => family_from_result_kind(result_kind),
+        [family] => Some(*family),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -628,6 +641,23 @@ mod tests {
             Some("anthropic")
         );
         assert_eq!(family_from_result_kind("Codex.redteam/1"), None);
+    }
+
+    #[test]
+    fn a_served_family_outranks_the_harness_word_in_the_result_kind() {
+        let glm_in_claude_code = json!({"served": {"provider": "z.ai", "model": "glm-5"}});
+        assert_eq!(
+            declared_family(&glm_in_claude_code, "claude.redteam/1"),
+            Some("zhipu")
+        );
+        let codex = json!({"served": {"provider": "openai", "model": "gpt-5.6-sol"}});
+        assert_eq!(declared_family(&codex, "codex.redteam/1"), Some("openai"));
+        assert_eq!(
+            declared_family(&json!({}), "codex.redteam/1"),
+            Some("openai")
+        );
+        let two = json!({"route": [{"provider": "openai", "model": "gpt-5"}, {"provider": "anthropic", "model": "claude"}]});
+        assert_eq!(declared_family(&two, "codex.redteam/1"), None);
         assert_eq!(family_from_result_kind("example.review.result/1"), None);
         assert_eq!(family_from_result_kind("deepseek"), None);
         assert_eq!(family_from_result_kind("DeepSeek.redteam/1"), None);
