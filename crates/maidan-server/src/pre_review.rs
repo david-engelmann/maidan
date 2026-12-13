@@ -255,10 +255,15 @@ fn requested(waiter: &WaiterResult, raw: &serde_json::Value) -> Result<Option<Ve
     let Some(check) = raw.get("check") else {
         let verdict = raw.get("verdict").and_then(serde_json::Value::as_str);
         return match verdict {
-            Some(verdict) if waiter.is_reviewed() && !verdict.trim().is_empty() => Err(warning(
-                PRE_REVIEW_CHECK_MISSING,
-                &format!("the reviewed {verdict} names no check so no status was posted"),
-            )),
+            Some(verdict) if waiter.is_reviewed() && !verdict.trim().is_empty() => {
+                // Only a word the gate knows is echoed: the field is model
+                // text, and the warning reaches the log and the delivery row.
+                let named = Verdict::parse(verdict).map_or("verdict", |_| verdict);
+                Err(warning(
+                    PRE_REVIEW_CHECK_MISSING,
+                    &format!("the reviewed {named} names no check so no status was posted"),
+                ))
+            }
             _ => Ok(None),
         };
     };
@@ -718,6 +723,10 @@ mod tests {
         assert_eq!(
             ask(json!({"verdict": "MERGE"})),
             Err("pre_review_check_missing: the reviewed MERGE names no check so no status was posted".to_string())
+        );
+        assert_eq!(
+            ask(json!({"verdict": "looks fine to me"})),
+            Err("pre_review_check_missing: the reviewed verdict names no check so no status was posted".to_string())
         );
         assert_eq!(
             ask(json!({"verdict": "PASS", "check": {"context": "pre-review", "state": "failure"}})),
