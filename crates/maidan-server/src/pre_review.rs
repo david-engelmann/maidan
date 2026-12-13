@@ -44,6 +44,8 @@ pub const PRE_REVIEW_CONTEXT: &str = "pre-review";
 /// from outside use the same line.
 pub const BRIEFED_HEAD_PREFIX: &str = "Head to review:";
 
+/// The result is a review with a verdict but names no `check`.
+pub const PRE_REVIEW_CHECK_MISSING: &str = "pre_review_check_missing";
 /// The `check.context` is not in [`REVIEW_STATUS_CONTEXTS`].
 pub const PRE_REVIEW_CONTEXT_REFUSED: &str = "pre_review_context_refused";
 /// The result's `status` is not `reviewed`, so it carries no verdict.
@@ -244,10 +246,26 @@ fn warning(code: &str, detail: &str) -> String {
 
 /// What the result asks for and whether it may have it, from the envelope
 /// alone: the context, the status and the verdict. `Ok(None)` when the result
-/// names no `check`, which asks for no status.
+/// names no `check` and is no review with a verdict, which asks for no status.
+/// A reviewed verdict without a `check` posts nothing too, but says so: a
+/// review that leaves it out (on purpose, when it could not read the whole
+/// change, or by accident) would otherwise end with no status and no trace,
+/// and whoever dispatched it can only guess why.
 fn requested(waiter: &WaiterResult, raw: &serde_json::Value) -> Result<Option<Verdict>, String> {
     let Some(check) = raw.get("check") else {
-        return Ok(None);
+        let verdict = raw.get("verdict").and_then(serde_json::Value::as_str);
+        return match verdict {
+            Some(verdict) if waiter.is_reviewed() && !verdict.trim().is_empty() => {
+                // Only a word the gate knows is echoed: the field is model
+                // text, and the warning reaches the log and the delivery row.
+                let named = Verdict::parse(verdict).map_or("verdict", |_| verdict);
+                Err(warning(
+                    PRE_REVIEW_CHECK_MISSING,
+                    &format!("the reviewed {named} names no check so no status was posted"),
+                ))
+            }
+            _ => Ok(None),
+        };
     };
     let context = check.get("context").and_then(serde_json::Value::as_str);
     match context {
@@ -696,7 +714,20 @@ mod tests {
     fn a_result_asks_for_a_status_only_with_an_allowed_context_and_a_verdict() {
         let reviewed = waiter("reviewed");
         let ask = |raw: serde_json::Value| requested(&reviewed, &raw);
-        assert_eq!(ask(json!({"verdict": "PASS"})), Ok(None));
+        assert_eq!(ask(json!({})), Ok(None));
+        assert_eq!(ask(json!({"verdict": " "})), Ok(None));
+        assert_eq!(
+            requested(&waiter("failed"), &json!({"verdict": "PASS"})),
+            Ok(None)
+        );
+        assert_eq!(
+            ask(json!({"verdict": "MERGE"})),
+            Err("pre_review_check_missing: the reviewed MERGE names no check so no status was posted".to_string())
+        );
+        assert_eq!(
+            ask(json!({"verdict": "looks fine to me"})),
+            Err("pre_review_check_missing: the reviewed verdict names no check so no status was posted".to_string())
+        );
         assert_eq!(
             ask(json!({"verdict": "PASS", "check": {"context": "pre-review", "state": "failure"}})),
             Ok(Some(Verdict::Pass))

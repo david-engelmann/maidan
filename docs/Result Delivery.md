@@ -214,8 +214,13 @@ on the GitHub row's `delivery_warnings` (`GET /threads/:id/deliveries`,
 `list_result_deliveries`) as one line, `pre_review_<reason>: <detail>`, for
 example `pre_review_context_refused: stamp` or `pre_review_head_refused:
 briefed <sha> but the result reviewed <sha>`. Each delivery of a review
-thread's result replaces the last one's warnings; a result with no `check`
-asks for no status and records none.
+thread's result replaces the last one's warnings. A result with no `check`
+asks for no status and records nothing, unless it is a review with a
+verdict: one that leaves `check` out (on purpose, because it could not read
+the whole change, or by accident) records `pre_review_check_missing: the
+reviewed <verdict> names no check so no status was posted`, so a head left
+without a status says why. `<verdict>` is the result's own word only when it
+is `PASS`, `MERGE` or `FIX-FIRST`; any other text reads `verdict`.
 
 ---
 
