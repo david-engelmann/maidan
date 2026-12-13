@@ -617,6 +617,31 @@ async fn a_review_naming_another_context_posts_nothing_and_warns_naming_it() {
 }
 
 #[tokio::test]
+async fn a_reviewed_verdict_without_a_check_posts_nothing_and_warns() {
+    let h = harness().await;
+    let tenant = h.tenant("alpha", "reviewer-a").await;
+    let review = h.review(&tenant).await;
+    let mut result = review_result("FIX-FIRST", "pre-review", HEAD, "Review: no check");
+    result
+        .as_object_mut()
+        .expect("a result object")
+        .remove("check");
+    h.deliver(&review, Some(("openai", "gpt-5")), &result).await;
+
+    assert!(h.statuses().is_empty(), "{:?}", h.statuses());
+    assert_comment_delivered(&h, "Review: no check");
+    let row = h.github_row(&review).await;
+    assert_eq!(row.status, maidan_types::status::DELIVERED);
+    assert_eq!(
+        row.delivery_warnings,
+        vec![
+            "pre_review_check_missing: the reviewed FIX-FIRST names no check so no status was posted"
+                .to_string()
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_review_of_another_head_than_the_briefed_one_posts_nothing_and_warns_naming_both() {
     let h = harness().await;
     let tenant = h.tenant("alpha", "reviewer-a").await;
