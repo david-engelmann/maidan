@@ -15,7 +15,9 @@
 //! reported its usage, let go with nothing to show and was handed the same
 //! review back four seconds later, again and again, since usage alone used to
 //! count as progress. A run stopped part way still gets its thread straight
-//! back. The claimer's queue count agrees with `claim_next` throughout, and a
+//! back. A report of nothing (no tokens, turns or cost) is no usage: a seat
+//! that failed before its model answered filed one and was handed the thread
+//! straight back. The claimer's queue count agrees with `claim_next` throughout, and a
 //! second workspace's member touches none of it.
 
 use std::time::Duration as StdDuration;
@@ -537,6 +539,59 @@ async fn a_usage_report_spares_only_the_first_release_in_a_row_its_hold(
     );
 }
 
+/// 4c: a report of nothing is no usage. A seat that failed before its model
+/// answered (expired sign-in, a hook that never ran) filed a zero report and
+/// let go; counting that report spared it the hold, so the failing seat was
+/// handed the same thread straight back, swapping it with another failing
+/// seat every minute. Any token, turn or cost still counts.
+async fn a_report_of_nothing_spares_no_hold(store: &dyn Store, pool: &Pool) {
+    let r = room(store, "nothing").await;
+    let only = task(store, r.channel, "only").await;
+    let nothing = |held: &Thread| NewUsageLedgerEntry {
+        tokens: TokenUsage::default(),
+        turns: 0,
+        usd_micros: 0,
+        ..usage(only, r.a, lease(held))
+    };
+
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&nothing(&held))
+        .await
+        .expect("a zero report is accepted");
+    let window = release(store, &held, r.a).await;
+    let (count, reclaim_after) = pool.backoff(only, r.a).await;
+    assert_eq!(count, 1, "one empty release");
+    assert_hold(reclaim_after, window, FIRST_HOLD_SECS, "a full first hold");
+    assert!(
+        next(store, &r, r.a).await.is_none(),
+        "not handed straight back"
+    );
+    assert_eq!(ready(store, &r, r.a).await, 0, "and the count agrees");
+    assert_eq!(ready(store, &r, r.b).await, 1, "everyone else still has it");
+    pool.run_out(only, r.a).await;
+
+    // One turn and nothing else is work: the first of a new row.
+    let held = take(store, &r, r.a, only).await;
+    say(store, only, r.a).await;
+    release(store, &held, r.a).await;
+    pool.age_messages(only).await;
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&NewUsageLedgerEntry {
+            turns: 1,
+            ..nothing(&held)
+        })
+        .await
+        .expect("a one-turn report");
+    release(store, &held, r.a).await;
+    assert_eq!(
+        pool.backoff(only, r.a).await,
+        (1, None),
+        "a turn is usage, so the first release in the row holds nothing"
+    );
+}
+
 /// 5: a restart's release of every claim, a lapse taken over by `claim_next`
 /// or the reaper, and a decline leave the backoff as it was.
 async fn a_restart_a_lapse_and_a_decline_leave_the_backoff_alone(store: &dyn Store, pool: &Pool) {
@@ -637,6 +692,7 @@ async fn run_suite(store: &dyn Store, pool: &Pool) {
     consecutive_empty_releases_double_the_hold_up_to_its_cap(store, pool).await;
     a_release_that_showed_progress_resets_the_backoff(store, pool).await;
     a_usage_report_spares_only_the_first_release_in_a_row_its_hold(store, pool).await;
+    a_report_of_nothing_spares_no_hold(store, pool).await;
     a_restart_a_lapse_and_a_decline_leave_the_backoff_alone(store, pool).await;
     another_workspace_neither_sets_nor_feels_the_backoff(store, pool).await;
 }

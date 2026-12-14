@@ -370,7 +370,8 @@ pub(crate) fn empty_release_backoff_secs(empty_releases: i64) -> i64 {
 
 /// The hold, in seconds, after the `empty_releases`-th release in a row whose
 /// hold showed no message of the member's own and no result; `used` when the
-/// member reported usage under that claim. Usage takes one step off, so the
+/// member reported usage under that claim that shows work (tokens, turns or
+/// cost: a report of nothing is no usage). Usage takes one step off, so the
 /// first such release in a row that reported usage holds nothing (a run that
 /// was stopped part way picks its thread up again), and the second holds as
 /// a first empty release does. `None` holds nothing.

@@ -1495,6 +1495,7 @@ own on the thread and stored no result is an empty release. After one,
 `claim_next` and your `claimable_by: me` count skip that thread for you for 5
 minutes, then 10, 20 and so on with each empty release of it in a row, up to 6
 hours; every other member is handed it at once. A usage report under the claim
+that shows work (any tokens, turns or cost; a report of nothing is none)
 takes one step off: the first such release in a row holds nothing, so a run
 you stopped part way picks its thread up again, and the second holds 5
 minutes. A release with a message or a result ends the backoff.
