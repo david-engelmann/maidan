@@ -7,11 +7,12 @@
 //! hour ahead. Until then `claim_next` hands the thread to no other member
 //! while the preferred one may take it, the preferred one is handed it ahead
 //! of older work, and every member's queue count agrees. A preferred member
-//! that may not take the thread (backed off from it, frozen, or of the
-//! family that wrote the change a review reviews) holds nothing back. A
-//! member of another workspace or of none, a preference without its end and
-//! a turn longer than an hour are refused when set, and attributes set
-//! without the preference clear it.
+//! that could not be handed the thread (backed off from it, frozen, of the
+//! family that wrote the change a review reviews, outside the private
+//! channel it is in, or erased) holds nothing back. A member of another
+//! workspace or of none, a preference without its end and a turn longer than
+//! an hour are refused when set, and attributes set without the preference
+//! clear it.
 
 use std::time::Duration as StdDuration;
 
@@ -67,6 +68,29 @@ impl Pool {
                 .execute(p)
                 .await
                 .expect("usage");
+            }
+        }
+    }
+
+    /// Erase `member`, as a SCIM delete does: its row stays, tombstoned.
+    async fn tombstone(&self, member: MemberId) {
+        let now = Utc::now();
+        match self {
+            Pool::Sqlite(p) => {
+                sqlx::query("UPDATE maidan_members SET tombstoned_at = ? WHERE id = ?")
+                    .bind(now.to_rfc3339())
+                    .bind(member.0)
+                    .execute(p)
+                    .await
+                    .expect("tombstone");
+            }
+            Pool::Postgres(p) => {
+                sqlx::query("UPDATE maidan_members SET tombstoned_at = $1 WHERE id = $2")
+                    .bind(now)
+                    .bind(member.0)
+                    .execute(p)
+                    .await
+                    .expect("tombstone");
             }
         }
     }
@@ -317,6 +341,60 @@ async fn a_member_who_may_not_take_it_holds_nothing(store: &dyn Store, pool: &Po
         ready(store, &r, r.b).await,
         1,
         "a frozen member keeps nothing"
+    );
+    assert_eq!(next(store, &r, r.b).await, Some(kept));
+
+    // Unable to read it: a private channel `a` is not in, though `b` is.
+    let r = room(store, "private").await;
+    let private = store
+        .create_channel(NewChannel {
+            workspace_id: r.ws,
+            name: "private".into(),
+            topic: None,
+            private: true,
+        })
+        .await
+        .expect("private channel")
+        .id;
+    store
+        .add_channel_member(private, r.b, ChannelMemberRole::Member)
+        .await
+        .expect("b joins");
+    let (hidden, _) = store
+        .create_thread_with_footprint(
+            NewThread {
+                channel_id: private,
+                ..new_thread(&r, "hidden")
+            },
+            None,
+            Some(kept_for(r.a, 1800)),
+            None,
+        )
+        .await
+        .expect("kept thread in the private channel");
+    assert_eq!(
+        ready(store, &r, r.b).await,
+        1,
+        "a cannot read it, so b may take it"
+    );
+    let handed = store
+        .claim_next_thread(private, r.b, Some(LEASE_SECS), None)
+        .await
+        .expect("claim next")
+        .map(|thread| thread.id);
+    assert_eq!(handed, Some(hidden.id));
+
+    // Erased.
+    let r = room(store, "erased").await;
+    let kept = task(store, &r, "kept", kept_for(r.a, 1800))
+        .await
+        .expect("kept thread");
+    assert_eq!(ready(store, &r, r.b).await, 0);
+    pool.tombstone(r.a).await;
+    assert_eq!(
+        ready(store, &r, r.b).await,
+        1,
+        "an erased member keeps nothing"
     );
     assert_eq!(next(store, &r, r.b).await, Some(kept));
 

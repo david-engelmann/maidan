@@ -804,11 +804,14 @@ its turn in the attributes:
 Until `prefer_until`, `claim_next` hands the thread to no other member, and
 hands it to the preferred one ahead of older work of the same aged priority;
 every member's `claimable_by: me` count agrees. From then on anyone may be
-handed it. A preferred member that may not take the thread keeps nothing
-back: one whose usage names the review's `author_family`, that declined the
-thread, that is backed off from it after an empty release, or that is frozen.
-A turn never holds work for a member who cannot have it. A direct claim or
-assign is not held to the preference.
+handed it. A preferred member that could not be handed the thread keeps
+nothing back: one whose usage names the review's `author_family`, that
+declined the thread, that is backed off from it after an empty release, that
+is frozen, that cannot read the thread (it is not in the private channel or
+the DM), or that was erased or deactivated. A turn never holds work for a
+member who cannot have it. A preferred member at the workspace's WIP limit
+keeps its turn: it is busy, not refused, and `prefer_until` bounds the wait.
+A direct claim or assign is not held to the preference.
 
 The two fields are given together. `preferred_claimant` is a member of the
 thread's workspace, and `prefer_until` is an RFC 3339 time at most an hour

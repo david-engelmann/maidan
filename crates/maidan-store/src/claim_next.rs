@@ -51,9 +51,10 @@
 //! first: until its `prefer_until`, no other member is handed it while that
 //! member may take it ([`preferred_elsewhere`]), and among work of equal aged
 //! priority that member is handed it first ([`preferred_rank`]). The turn
-//! ends early when the member may not take the thread (the family guard, a
-//! decline, a backoff, a freeze or a missing skill refuses it), so a turn
-//! never holds work for a member who cannot have it.
+//! ends early when the member could not be handed the thread (the family
+//! guard, a decline, a backoff, a freeze or a missing skill refuses it, it
+//! cannot read the thread, or it is erased or deactivated), so a turn never
+//! holds work for a member who cannot have it.
 //! It goes only to a member who may read it:
 //! the channel is in the member's workspace, a `__dm__` thread needs the member
 //! in its DM or group DM, a private channel needs a `channel_members` row. The
@@ -202,7 +203,7 @@ pub(crate) fn candidate_select(scope: ClaimScope, columns: &str, sql: &ClaimSql<
     let preferred = preferred_rank(member, clock, later_than);
     let warm = warm_for(member);
     let warming = sibling_warming(now, warm_hold_since, warm_ttl_since, later_than);
-    let takes = takes(member, clock, later_than);
+    let takes = takes(member, clock, later_than, dm_channel);
     let claimable = claimability::claimable(&ThreadSql {
         now,
         lapsed_worked_secs,
@@ -230,27 +231,46 @@ pub(crate) fn candidate_select(scope: ClaimScope, columns: &str, sql: &ClaimSql<
 /// workspace queue count read for a claimer ([`maidan_types::QueueClaimer`])
 /// applies the same clause, so that count's `ready` is what `claim_next`
 /// would hand the claimer.
-pub(crate) fn takes(member: &str, clock: &str, later_than: &str) -> String {
+pub(crate) fn takes(member: &str, clock: &str, later_than: &str, dm_channel: &str) -> String {
     let may = may_take(member, clock, later_than);
-    let elsewhere = preferred_elsewhere(member, clock, later_than);
+    let elsewhere = preferred_elsewhere(member, clock, later_than, dm_channel);
     format!("({may} AND NOT {elsewhere})")
 }
 
 /// True when `cand` is held for another member's turn: its attributes name a
 /// `preferred_claimant` other than `member`, the turn has not ended at
-/// `clock` (`prefer_until`, compared by `later_than`), and that member
-/// [`may_take`] the thread. A preferred member who may not (the family guard,
-/// a decline, a backoff, a freeze or a missing skill refuses it) holds
-/// nothing, so its turn never keeps work from everyone.
-pub(crate) fn preferred_elsewhere(member: &str, clock: &str, later_than: &str) -> String {
+/// `clock` (`prefer_until`, compared by `later_than`), and that member could
+/// be handed the thread now: it [`may_take`] it, may read it
+/// ([`readable_by`]), and can still sign in (not erased, not deactivated by
+/// SCIM, the rule a token check applies). A preferred member who cannot (the
+/// family guard, a decline, a backoff, a freeze or a missing skill refuses
+/// it, it left the private channel or the DM, or it is gone) holds nothing,
+/// so its turn never keeps work from everyone. One at its WIP limit keeps its
+/// turn: it is busy, not refused, and the turn's end bounds the wait.
+pub(crate) fn preferred_elsewhere(
+    member: &str,
+    clock: &str,
+    later_than: &str,
+    dm_channel: &str,
+) -> String {
     let live = later_than
         .replace("{col}", "pa.prefer_until")
         .replace("{t}", clock);
     let theirs = may_take("pa.preferred_claimant", clock, later_than);
+    let reads = readable_by("pa.preferred_claimant", dm_channel);
     format!(
         "EXISTS (SELECT 1 FROM maidan_thread_attributes pa
                  WHERE pa.thread_id = cand.id AND pa.preferred_claimant IS NOT NULL
-                   AND pa.preferred_claimant <> {member} AND {live} AND {theirs})"
+                   AND pa.preferred_claimant <> {member} AND {live} AND {theirs}
+                   AND {reads}
+                   AND EXISTS (
+                       SELECT 1 FROM maidan_members pm
+                       WHERE pm.id = pa.preferred_claimant AND pm.tombstoned_at IS NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM maidan_scim_users pu
+                             WHERE pu.member_id = pm.id AND NOT pu.active
+                         )
+                   ))"
     )
 }
 

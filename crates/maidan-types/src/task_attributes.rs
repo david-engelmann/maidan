@@ -529,10 +529,10 @@ pub struct TaskAttributes {
     /// The member `claim_next` hands the thread to first, until
     /// `prefer_until`, such as the reviewer whose findings a re-review
     /// answers. Until then no other member is handed the thread while this
-    /// one may take it; once it may not (its usage names `author_family`,
-    /// it declined the thread, it is backed off from it, or it is frozen),
-    /// anyone may. A direct claim or assign is not held to it. A member of
-    /// the thread's workspace, given with `prefer_until`.
+    /// one could be; once it could not (its usage names `author_family`, it
+    /// declined the thread, is backed off from it, is frozen, cannot read
+    /// it, or is gone), anyone may. A direct claim or assign is not held to
+    /// it. A member of the thread's workspace, given with `prefer_until`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_claimant: Option<MemberId>,
     /// When `preferred_claimant`'s turn ends, as an RFC 3339 time at most an
