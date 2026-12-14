@@ -362,8 +362,8 @@ The long version is in [`docs/Operations.md`](docs/Operations.md).
 - **An empty release backs the claimer off.** A plain `release_claim` whose
   hold had no message of the member's own and no result keeps `claim_next`
   from handing that thread back to that member for 5 minutes
-  (`claim_next::backed_off`); a usage report spares only the first such
-  release in a row. A test that releases and then expects the same member to
+  (`claim_next::backed_off`); a usage report that shows work spares only
+  the first such release in a row (a report of all zeros spares nothing). A test that releases and then expects the same member to
   claim the same thread posts a message in the hold first.
 - **A fix is checked by breaking it.** Revert the fix, confirm its test fails,
   restore it. Delete any `.proptest-regressions` file a mutated run leaves.

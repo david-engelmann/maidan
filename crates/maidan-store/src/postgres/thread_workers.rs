@@ -83,12 +83,19 @@ pub(crate) async fn record_release_in_tx(
 ) -> Result<(), StoreError> {
     // Messages and results take their time from the database's clock, the
     // claim from the app's: the window opens early by the skew allowed for.
-    // Usage is read by the claim's own token, which needs no clock.
+    // Usage is read by the claim's own token, which needs no clock. A report
+    // of nothing (no tokens, turns or cost) is no usage: a seat that failed
+    // before its model answered files one, and counting it handed that seat
+    // the thread straight back.
     let since = claimed_at - Duration::seconds(crate::claim_next::HOLD_CLOCK_SLACK_SECS);
     let judged = sqlx::query(
         "SELECT EXISTS (
                     SELECT 1 FROM maidan_usage_ledger u
-                    WHERE u.thread_id = $1 AND u.claim_lease_id = $3) AS used,
+                    WHERE u.thread_id = $1 AND u.claim_lease_id = $3
+                      AND (u.input_tokens > 0 OR u.output_tokens > 0
+                           OR u.cache_read_tokens > 0 OR u.cache_write_5m_tokens > 0
+                           OR u.cache_write_1h_tokens > 0 OR u.turns > 0
+                           OR u.usd_micros > 0)) AS used,
                 EXISTS (
                     SELECT 1 FROM maidan_messages m
                     WHERE m.thread_id = $1 AND m.author_id = $2 AND m.posted_at >= $4)
