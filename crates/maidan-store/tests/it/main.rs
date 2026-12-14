@@ -119,6 +119,9 @@ mod claim_open_only;
 #[path = "../claim_own_family_decline.rs"]
 mod claim_own_family_decline;
 
+#[path = "../claim_preferred_claimant.rs"]
+mod claim_preferred_claimant;
+
 #[path = "../claim_reaper.rs"]
 mod claim_reaper;
 

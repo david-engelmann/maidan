@@ -200,6 +200,10 @@ type TaskAttributes struct {
 	AuthorFamily *string `json:"author_family,omitempty"`
 	// Repo is the repository the task changes, as owner/name.
 	Repo *string `json:"repo,omitempty"`
+	// PreferredClaimant is the member claim_next hands the task to first, until PreferUntil.
+	PreferredClaimant *string `json:"preferred_claimant,omitempty"`
+	// PreferUntil is when the preferred claimant's turn ends; at most an hour after it is set.
+	PreferUntil *time.Time `json:"prefer_until,omitempty"`
 }
 
 // StrongRef is a content-addressed pin (maidan:event/{id} plus its hash).

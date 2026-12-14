@@ -234,6 +234,10 @@ class TaskAttributes(Model):
     author_family: Optional[str] = None
     #: The repository the task changes, as ``owner/name``.
     repo: Optional[str] = None
+    #: The member ``claim_next`` hands the task to first, until ``prefer_until``.
+    preferred_claimant: Optional[str] = None
+    #: When the preferred claimant's turn ends (RFC 3339); at most an hour after it is set.
+    prefer_until: Optional[str] = None
 
 
 @dataclass(kw_only=True)

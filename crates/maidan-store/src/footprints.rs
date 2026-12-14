@@ -342,6 +342,8 @@ pub(crate) fn group_active(rows: Vec<ItemRow>) -> Result<Vec<ActiveClaim>, Store
                     review_family: None,
                     author_family: None,
                     repo: None,
+                    preferred_claimant: None,
+                    prefer_until: None,
                 },
             },
         );

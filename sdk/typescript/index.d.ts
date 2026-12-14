@@ -289,6 +289,10 @@ export interface TaskAttributes {
   author_family?: string | null;
   /** The repository the task changes, as `owner/name`. */
   repo?: string | null;
+  /** The member `claim_next` hands the task to first, until `prefer_until`. */
+  preferred_claimant?: MemberId | null;
+  /** When the preferred claimant's turn ends (RFC 3339); at most an hour after it is set. */
+  prefer_until?: string | null;
 }
 
 /** A content-addressed pin (`maidan:event/{id}` + its hash). */

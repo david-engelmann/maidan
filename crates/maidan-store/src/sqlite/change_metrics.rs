@@ -1713,6 +1713,8 @@ fn pull_from(
             review_family: None,
             author_family: None,
             repo: None,
+            preferred_claimant: None,
+            prefer_until: None,
         },
     }
 }

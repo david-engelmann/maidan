@@ -1809,6 +1809,10 @@ pub(super) async fn set_thread_attributes(
                 review_family: None,
                 author_family: a.author_family,
                 repo: a.repo,
+                // The MCP twin does not name a preferred claimant yet; a set
+                // replaces every field, as `PUT /threads/:id/attributes` does.
+                preferred_claimant: None,
+                prefer_until: None,
             }
             .validated()
             .map_err(|e| McpError::InvalidParams(format!("attributes: {e}")))?,
