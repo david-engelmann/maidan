@@ -15,7 +15,7 @@
 
 use std::time::Duration as StdDuration;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use maidan_store::{prelude::*, run_postgres_migrations, run_sqlite_migrations, StoreError};
 use maidan_types::*;
 use sqlx::postgres::PgPoolOptions;
