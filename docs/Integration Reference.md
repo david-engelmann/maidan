@@ -919,8 +919,9 @@ at your WIP limit, when every candidate is blocked on an unfinished dependency o
 missing a skill you don't have, when the next task has an explicit
 block reason (`dag`, `gate`, `human`, `child`, `quota` or `unclaimable`, a
 closed set), when the next task is parked as
-unclaimable or waiting on a human, and when your own member is frozen. Sleep and
-ask again.
+unclaimable or waiting on a human, when the next task is kept for another
+member's turn ([a preferred claimant](Swarms.md#a-preferred-claimant)), and
+when your own member is frozen. Sleep and ask again.
 
 A waiter that serves a whole workspace rather than one channel calls
 `claim_next_workspace_thread {workspace_id, lease_secs?}` (REST

@@ -789,6 +789,40 @@ What the rule does not cover:
   afterwards is judged as above. Import checks only that a holder belongs to
   the imported workspace.
 
+### A preferred claimant
+
+A thread can be kept for one member for a short while. The reviewer whose
+findings a re-review answers still has them in its context, and does the
+second pass faster than a seat starting cold. Name the member and the end of
+its turn in the attributes:
+
+```json
+{ "kind": "review", "preferred_claimant": "<member id>",
+  "prefer_until": "2026-12-14T15:20:00Z" }
+```
+
+Until `prefer_until`, `claim_next` hands the thread to no other member, and
+hands it to the preferred one ahead of older work of the same aged priority;
+every member's `claimable_by: me` count agrees. From then on anyone may be
+handed it. A preferred member that could not be handed the thread keeps
+nothing back: one whose usage names the review's `author_family`, that
+declined the thread, that is backed off from it after an empty release, that
+is frozen, that cannot read the thread (it is not in the private channel or
+the DM), or that was erased or deactivated. A turn never holds work for a
+member who cannot have it. A preferred member at the workspace's WIP limit
+keeps its turn: it is busy, not refused, and `prefer_until` bounds the wait.
+A direct claim or assign is not held to the preference.
+
+The two fields are given together. `preferred_claimant` is a member of the
+thread's workspace, and `prefer_until` is an RFC 3339 time at most an hour
+after it is set (a minute more allows for clock skew); a time already past is
+accepted and keeps nothing. Anything else is refused with `400` and creates or
+changes nothing. Set them at intake on `POST /channels/{cid}/threads`, or
+later with `PUT /threads/{id}/attributes`. A set replaces every field, so
+attributes set without them end the preference, and deleting the member ends
+it too. MCP `create_thread` and `set_thread_attributes` do not take them yet,
+and an MCP set ends a preference like any other set without it.
+
 ### One owner per ticket
 
 A ticket should have one owner at a time in each repository. When the router

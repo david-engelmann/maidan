@@ -312,6 +312,10 @@ model! {
         author_family: Option<String>,
         /// The repository the task changes, as `owner/name`.
         repo: Option<String>,
+        /// The member `claim_next` hands the task to first, until `prefer_until`.
+        preferred_claimant: Option<String>,
+        /// When the preferred claimant's turn ends (RFC 3339); at most an hour after it is set.
+        prefer_until: Option<String>,
     }
 }
 

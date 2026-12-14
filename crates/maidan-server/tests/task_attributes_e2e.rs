@@ -1,7 +1,8 @@
 //! Task attributes over the wire: set at intake on REST and MCP create,
 //! read on the thread, replaced by the PUT and the MCP tool, respected by
 //! an engine-filtered claim, invisible and unchangeable to another tenant,
-//! and joined onto the swarm metrics with their filters and engine split.
+//! joined onto the swarm metrics with their filters and engine split, and
+//! keeping a thread for its preferred claimant.
 
 use std::{
     net::SocketAddr,
@@ -1161,4 +1162,110 @@ async fn a_reviews_author_family_is_set_at_intake_and_kept_by_every_later_set() 
     )
     .await;
     assert_eq!(refused["error"]["code"], -32602, "{refused}");
+}
+
+/// A preferred claimant rides the create and the replace over REST, and
+/// `claim_next` keeps the thread for that member. Another workspace's member,
+/// a preference without its end and a turn of two hours are 400s that create
+/// or change nothing, and a replace without the preference ends it.
+#[tokio::test]
+async fn a_preferred_claimant_is_set_and_checked_over_rest() {
+    let (base, store) = spawn().await;
+    let home = room(store.as_ref(), "prefer-home").await;
+    let away = room(store.as_ref(), "prefer-away").await;
+    let (reviewer, reviewer_token) = member_with(store.as_ref(), home.ws, "reviewer", CAPS).await;
+    let (stranger, _) = member_with(store.as_ref(), away.ws, "stranger", CAPS).await;
+    let at = |minutes: i64| {
+        (chrono::Utc::now() + chrono::Duration::minutes(minutes))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    };
+    let until = at(20);
+
+    for (what, attributes) in [
+        (
+            "another workspace's member",
+            json!({ "kind": "review", "preferred_claimant": stranger.0, "prefer_until": until }),
+        ),
+        (
+            "a preference without its end",
+            json!({ "kind": "review", "preferred_claimant": reviewer.0 }),
+        ),
+        (
+            "a turn of two hours",
+            json!({ "kind": "review", "preferred_claimant": reviewer.0, "prefer_until": at(120) }),
+        ),
+    ] {
+        let (status, body) = create_thread(
+            &base,
+            &home,
+            json!({ "title": what, "attributes": attributes }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body}");
+    }
+
+    let (status, created) = create_thread(
+        &base,
+        &home,
+        json!({
+            "title": "re-review",
+            "attributes": { "kind": "review", "preferred_claimant": reviewer.0, "prefer_until": until }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let thread_id = created["id"].as_str().unwrap().to_string();
+    let (status, read) = get_thread(&base, &home.token, &thread_id).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["attributes"]["preferred_claimant"], json!(reviewer.0));
+    let read_until: chrono::DateTime<chrono::Utc> = read["attributes"]["prefer_until"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let set_until: chrono::DateTime<chrono::Utc> = until.parse().unwrap();
+    assert_eq!(read_until, set_until);
+
+    let http = reqwest::Client::new();
+    let replace = |attributes: Value| {
+        http.put(format!("{base}/threads/{thread_id}/attributes"))
+            .bearer_auth(&home.token)
+            .json(&attributes)
+            .send()
+    };
+    let refused = replace(
+        json!({ "kind": "review", "preferred_claimant": stranger.0, "prefer_until": until }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+
+    let claim = |token: String| {
+        let http = http.clone();
+        let url = format!("{base}/channels/{}/threads/claim-next", home.channel.0);
+        async move {
+            http.post(url)
+                .bearer_auth(token)
+                .json(&json!({ "lease_secs": 600 }))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let elsewhere = claim(home.token.clone()).await;
+    assert!(elsewhere.is_null(), "kept for the reviewer: {elsewhere}");
+    let kept = claim(reviewer_token).await;
+    assert_eq!(kept["id"].as_str(), Some(thread_id.as_str()), "{kept}");
+
+    let cleared = replace(json!({ "kind": "review" })).await.unwrap();
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let (_, read) = get_thread(&base, &home.token, &thread_id).await;
+    assert!(
+        read["attributes"].get("preferred_claimant").is_none()
+            && read["attributes"].get("prefer_until").is_none(),
+        "a replace without the preference ends it: {read}"
+    );
 }

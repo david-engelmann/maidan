@@ -2,10 +2,10 @@
 //! flag, stored beside the thread and read back as the defaults when the
 //! thread was never described.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use maidan_types::{
-    NewAuditEvent, TaskAttributes, TaskEngine, TaskKind, TaskLane, TaskSize, TaskTier, ThreadId,
-    UniqueAttributeKey, WorkspaceId, WorkspaceUniqueThreadAttributes,
+    MemberId, NewAuditEvent, TaskAttributes, TaskEngine, TaskKind, TaskLane, TaskSize, TaskTier,
+    ThreadId, UniqueAttributeKey, WorkspaceId, WorkspaceUniqueThreadAttributes,
 };
 use sqlx::{Row, SqlitePool};
 
@@ -32,9 +32,10 @@ pub(crate) async fn insert_exempting_on(
     exempt: Option<ThreadId>,
 ) -> Result<(), StoreError> {
     refuse_held_on(conn, thread_id, attributes, exempt).await?;
+    refuse_bad_preference_on(conn, thread_id, attributes).await?;
     sqlx::query(
-        "INSERT INTO maidan_thread_attributes (thread_id, kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, author_family, updated_at, repo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO maidan_thread_attributes (thread_id, kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, author_family, updated_at, repo, preferred_claimant, prefer_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(thread_id.0)
     .bind(attributes.kind.as_str())
@@ -48,6 +49,8 @@ pub(crate) async fn insert_exempting_on(
     .bind(attributes.author_family.as_deref())
     .bind(Utc::now().to_rfc3339())
     .bind(attributes.repo.as_deref())
+    .bind(attributes.preferred_claimant.map(|member| member.0))
+    .bind(attributes.prefer_until.map(|until| until.to_rfc3339()))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -134,6 +137,45 @@ pub(crate) async fn refuse_held_on(
                 holder: ThreadId(holder),
             });
         }
+    }
+    Ok(())
+}
+
+/// Refuse a preference ([`TaskAttributes::preferred_claimant`]) given
+/// without its end, ending too far ahead
+/// ([`crate::claim_next::refuse_far_preference`]), or naming a member outside
+/// the thread's workspace. The member check answers the same whether the id
+/// is another workspace's member or nobody's, so it discloses neither.
+pub(crate) async fn refuse_bad_preference_on(
+    conn: &mut sqlx::SqliteConnection,
+    thread_id: ThreadId,
+    attributes: &TaskAttributes,
+) -> Result<(), StoreError> {
+    let (member, until) = match (attributes.preferred_claimant, attributes.prefer_until) {
+        (None, None) => return Ok(()),
+        (Some(member), Some(until)) => (member, until),
+        _ => {
+            return Err(StoreError::InvalidInput(
+                "preferred_claimant and prefer_until are given together".into(),
+            ))
+        }
+    };
+    crate::claim_next::refuse_far_preference(until, Utc::now())?;
+    let in_workspace: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM maidan_threads t
+             JOIN maidan_channels c ON c.id = t.channel_id
+             JOIN maidan_members m ON m.workspace_id = c.workspace_id
+             WHERE t.id = ?1 AND m.id = ?2)",
+    )
+    .bind(thread_id.0)
+    .bind(member.0)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !in_workspace {
+        return Err(StoreError::InvalidInput(
+            "preferred_claimant is not a member of this thread's workspace".into(),
+        ));
     }
     Ok(())
 }
@@ -305,7 +347,7 @@ pub(crate) async fn get_on(
     thread_id: ThreadId,
 ) -> Result<TaskAttributes, StoreError> {
     let row = sqlx::query(
-        "SELECT kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, review_family, author_family, repo FROM maidan_thread_attributes WHERE thread_id = ?",
+        "SELECT kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, review_family, author_family, repo, preferred_claimant, prefer_until FROM maidan_thread_attributes WHERE thread_id = ?",
     )
     .bind(thread_id.0)
     .fetch_optional(&mut *conn)
@@ -334,6 +376,15 @@ pub(crate) async fn get_on(
         review_family: row.try_get("review_family")?,
         author_family: row.try_get("author_family")?,
         repo: row.try_get("repo")?,
+        preferred_claimant: row
+            .try_get::<Option<uuid::Uuid>, _>("preferred_claimant")?
+            .map(MemberId),
+        // A deleted member leaves its turn's end behind (`ON DELETE SET
+        // NULL`); read it as no preference, so a client restating what it
+        // read is not refused for a half one.
+        prefer_until: row
+            .try_get::<Option<uuid::Uuid>, _>("preferred_claimant")?
+            .and(row.try_get::<Option<DateTime<Utc>>, _>("prefer_until")?),
     })
 }
 
@@ -373,6 +424,15 @@ pub(crate) fn search_row_attributes(
         review_family: row.try_get("review_family")?,
         author_family: row.try_get("author_family")?,
         repo: row.try_get("repo")?,
+        preferred_claimant: row
+            .try_get::<Option<uuid::Uuid>, _>("preferred_claimant")?
+            .map(MemberId),
+        // A deleted member leaves its turn's end behind (`ON DELETE SET
+        // NULL`); read it as no preference, so a client restating what it
+        // read is not refused for a half one.
+        prefer_until: row
+            .try_get::<Option<uuid::Uuid>, _>("preferred_claimant")?
+            .and(row.try_get::<Option<DateTime<Utc>>, _>("prefer_until")?),
     })
 }
 
@@ -396,6 +456,9 @@ pub async fn set(
     // after the upsert reads with no other writer able to commit a holder
     // before this transaction does.
     let mut tx = super::tx::begin_write(pool).await?;
+    // Before the upsert, so an id that names nobody is refused as one in
+    // another workspace is, not by the foreign key.
+    refuse_bad_preference_on(&mut tx, thread_id, &attributes).await?;
     if let Some(named) = attributes.author_family.as_deref() {
         let stored: Option<Option<String>> = sqlx::query_scalar(
             "SELECT author_family FROM maidan_thread_attributes WHERE thread_id = ?",
@@ -412,8 +475,8 @@ pub async fn set(
         }
     }
     sqlx::query(
-        "INSERT INTO maidan_thread_attributes (thread_id, kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, author_family, updated_at, repo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO maidan_thread_attributes (thread_id, kind, engine, threat_model, size, acceptance, linear_issue, tier, lane, author_family, updated_at, repo, preferred_claimant, prefer_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(thread_id) DO UPDATE SET
              kind = excluded.kind,
              engine = excluded.engine,
@@ -425,6 +488,8 @@ pub async fn set(
              lane = excluded.lane,
              author_family = COALESCE(maidan_thread_attributes.author_family, excluded.author_family),
              repo = excluded.repo,
+             preferred_claimant = excluded.preferred_claimant,
+             prefer_until = excluded.prefer_until,
              updated_at = excluded.updated_at",
     )
     .bind(thread_id.0)
@@ -439,6 +504,8 @@ pub async fn set(
     .bind(attributes.author_family.as_deref())
     .bind(Utc::now().to_rfc3339())
     .bind(attributes.repo.as_deref())
+    .bind(attributes.preferred_claimant.map(|member| member.0))
+    .bind(attributes.prefer_until.map(|until| until.to_rfc3339()))
     .execute(&mut *tx)
     .await?;
     refuse_held_on(&mut tx, thread_id, &attributes, None).await?;
