@@ -63,7 +63,7 @@ pub async fn record_in_tx(
 
 /// Judge `member_id`'s plain release of `thread_id`, on the release's
 /// transaction: a hold with no message or result of the member's backs it off
-/// the thread (a usage report spares the first in a row), a message or a
+/// the thread (a usage report that shows work spares the first in a row), a message or a
 /// result resets the backoff. See the Postgres twin.
 pub(crate) async fn record_release_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -79,7 +79,11 @@ pub(crate) async fn record_release_in_tx(
     let judged = sqlx::query(
         "SELECT EXISTS (
                     SELECT 1 FROM maidan_usage_ledger u
-                    WHERE u.thread_id = ?1 AND u.claim_lease_id = ?3) AS used,
+                    WHERE u.thread_id = ?1 AND u.claim_lease_id = ?3
+                      AND (u.input_tokens > 0 OR u.output_tokens > 0
+                           OR u.cache_read_tokens > 0 OR u.cache_write_5m_tokens > 0
+                           OR u.cache_write_1h_tokens > 0 OR u.turns > 0
+                           OR u.usd_micros > 0)) AS used,
                 EXISTS (
                     SELECT 1 FROM maidan_messages m
                     WHERE m.thread_id = ?1 AND m.author_id = ?2
