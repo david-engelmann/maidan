@@ -62,8 +62,9 @@ pub async fn record_in_tx(
 }
 
 /// Judge `member_id`'s plain release of `thread_id`, on the release's
-/// transaction: an empty hold backs the member off the thread, any progress
-/// resets the backoff. See the Postgres twin.
+/// transaction: a hold with no message or result of the member's backs it off
+/// the thread (a usage report spares the first in a row), a message or a
+/// result resets the backoff. See the Postgres twin.
 pub(crate) async fn record_release_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     thread_id: ThreadId,
@@ -75,11 +76,11 @@ pub(crate) async fn record_release_in_tx(
     // The same window as on Postgres, so the two backends judge one hold
     // alike, though here every stamp is the app's.
     let since = claimed_at - Duration::seconds(crate::claim_next::HOLD_CLOCK_SLACK_SECS);
-    let progressed: bool = sqlx::query(
+    let judged = sqlx::query(
         "SELECT EXISTS (
                     SELECT 1 FROM maidan_usage_ledger u
-                    WHERE u.thread_id = ?1 AND u.claim_lease_id = ?3)
-                OR EXISTS (
+                    WHERE u.thread_id = ?1 AND u.claim_lease_id = ?3) AS used,
+                EXISTS (
                     SELECT 1 FROM maidan_messages m
                     WHERE m.thread_id = ?1 AND m.author_id = ?2
                       AND julianday(m.posted_at) >= julianday(?4))
@@ -93,8 +94,8 @@ pub(crate) async fn record_release_in_tx(
     .bind(lease_id.0)
     .bind(since.to_rfc3339())
     .fetch_one(&mut **tx)
-    .await?
-    .get("progressed");
+    .await?;
+    let (used, progressed): (bool, bool) = (judged.get("used"), judged.get("progressed"));
     if progressed {
         sqlx::query(
             "UPDATE maidan_thread_workers SET empty_releases = 0, reclaim_after = NULL
@@ -119,7 +120,7 @@ pub(crate) async fn record_release_in_tx(
     .map_or(0, |row| row.get("empty_releases"));
     // Kept within Postgres's INTEGER, so the two backends count alike.
     let count = previous.saturating_add(1).min(i64::from(i32::MAX));
-    let hold = crate::claim_next::empty_release_backoff_secs(count);
+    let hold = crate::claim_next::release_hold_secs(count, used);
     sqlx::query(
         "INSERT INTO maidan_thread_workers (thread_id, member_id, empty_releases, reclaim_after)
          VALUES (?, ?, ?, ?)
@@ -129,7 +130,7 @@ pub(crate) async fn record_release_in_tx(
     .bind(thread_id.0)
     .bind(member_id.0)
     .bind(count)
-    .bind((now + Duration::seconds(hold)).to_rfc3339())
+    .bind(hold.map(|secs| (now + Duration::seconds(secs)).to_rfc3339()))
     .execute(&mut **tx)
     .await?;
     Ok(())

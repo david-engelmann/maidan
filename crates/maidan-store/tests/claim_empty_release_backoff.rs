@@ -5,12 +5,18 @@
 //! `release_claim`: no decline, no usage, no message. `claim_next` handed it
 //! the same thread straight back, 113 times in a day, since the oldest work
 //! comes first and ties go to the last holder. Now a plain release whose
-//! hold showed no progress (no usage under the lease, no message of the
-//! member's own, no result) holds the thread back from that member, and only
-//! that member, for 5 minutes, doubling with each empty release in a row up
-//! to 6 hours. Progress resets it; a restart's release, a lapse and a decline
-//! leave it as it was. The claimer's queue count agrees with `claim_next`
-//! throughout, and a second workspace's member touches none of it.
+//! hold showed no message of the member's own and no result holds the thread
+//! back from that member, and only that member, for 5 minutes, doubling with
+//! each empty release in a row up to 6 hours. A message or a result resets
+//! it; a restart's release, a lapse and a decline leave it as it was.
+//!
+//! A usage report under the claim takes one step off the hold, and no more:
+//! a seat whose every tool call was refused ran a review for ten minutes,
+//! reported its usage, let go with nothing to show and was handed the same
+//! review back four seconds later, again and again, since usage alone used to
+//! count as progress. A run stopped part way still gets its thread straight
+//! back. The claimer's queue count agrees with `claim_next` throughout, and a
+//! second workspace's member touches none of it.
 
 use std::time::Duration as StdDuration;
 
@@ -390,9 +396,9 @@ async fn consecutive_empty_releases_double_the_hold_up_to_its_cap(store: &dyn St
     assert_eq!(expected, MAX_HOLD_SECS, "the run reached the cap");
 }
 
-/// 4: a release after a usage report, the member's own message or a stored
-/// result does not back off, and resets the count; another member's message
-/// or one from before the hold is not this hold's progress.
+/// 4: a release after the member's own message or a stored result does not
+/// back off, and resets the count; another member's message or one from
+/// before the hold is not this hold's progress.
 async fn a_release_that_showed_progress_resets_the_backoff(store: &dyn Store, pool: &Pool) {
     let r = room(store, "progress").await;
     let only = task(store, r.channel, "only").await;
@@ -403,32 +409,13 @@ async fn a_release_that_showed_progress_resets_the_backoff(store: &dyn Store, po
         pool.run_out(only, r.a).await;
     }
 
-    // A usage report under the claim.
-    let held = take(store, &r, r.a, only).await;
-    store
-        .report_accounted_usage(&usage(only, r.a, lease(&held)))
-        .await
-        .expect("usage");
-    release(store, &held, r.a).await;
-    assert_eq!(
-        pool.backoff(only, r.a).await,
-        (0, None),
-        "usage resets the count and clears the hold"
-    );
-    // The usage was the last claim's, so this hold is empty, and the count
-    // starts again from the first step.
-    let held = take(store, &r, r.a, only).await;
-    let window = release(store, &held, r.a).await;
-    let (count, reclaim_after) = pool.backoff(only, r.a).await;
-    assert_eq!(count, 1, "the count restarted");
-    assert_hold(reclaim_after, window, FIRST_HOLD_SECS, "after a reset");
-    pool.run_out(only, r.a).await;
-
     // Another member's message is not this member's progress.
     let held = take(store, &r, r.a, only).await;
     say(store, only, r.b).await;
-    release(store, &held, r.a).await;
-    assert_eq!(pool.backoff(only, r.a).await.0, 2, "b's word is not a's");
+    let window = release(store, &held, r.a).await;
+    let (count, reclaim_after) = pool.backoff(only, r.a).await;
+    assert_eq!(count, 3, "b's word is not a's");
+    assert_hold(reclaim_after, window, 4 * FIRST_HOLD_SECS, "the third hold");
     pool.run_out(only, r.a).await;
 
     // The member's own message is.
@@ -464,6 +451,90 @@ async fn a_release_that_showed_progress_resets_the_backoff(store: &dyn Store, po
         .expect("result");
     release(store, &held, r.a).await;
     assert_eq!(pool.backoff(only, r.a).await, (0, None), "a result");
+}
+
+/// 4b: usage reported under the claim spares the first release in a row its
+/// hold, so a run stopped part way is handed its thread straight back; from
+/// the second on, a hold with usage and nothing else to show is held back one
+/// step shorter than an empty one. Only a message or a result resets it.
+async fn a_usage_report_spares_only_the_first_release_in_a_row_its_hold(
+    store: &dyn Store,
+    pool: &Pool,
+) {
+    let r = room(store, "usage").await;
+    let only = task(store, r.channel, "only").await;
+    let spend = |held: &Thread| usage(only, r.a, lease(held));
+
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&spend(&held))
+        .await
+        .expect("usage");
+    release(store, &held, r.a).await;
+    assert_eq!(
+        pool.backoff(only, r.a).await,
+        (1, None),
+        "the first release in a row that reported usage holds nothing"
+    );
+    assert_eq!(ready(store, &r, r.a).await, 1, "the count still has it");
+
+    // Handed straight back, it spends again and still shows nothing.
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&spend(&held))
+        .await
+        .expect("usage");
+    let window = release(store, &held, r.a).await;
+    let (count, reclaim_after) = pool.backoff(only, r.a).await;
+    assert_eq!(count, 2, "the second in a row");
+    assert_hold(reclaim_after, window, FIRST_HOLD_SECS, "a first hold");
+    assert!(next(store, &r, r.a).await.is_none(), "held back");
+    assert_eq!(ready(store, &r, r.a).await, 0, "and the count agrees");
+    assert_eq!(ready(store, &r, r.b).await, 1, "everyone else still has it");
+    pool.run_out(only, r.a).await;
+
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&spend(&held))
+        .await
+        .expect("usage");
+    let window = release(store, &held, r.a).await;
+    let (count, reclaim_after) = pool.backoff(only, r.a).await;
+    assert_eq!(count, 3);
+    assert_hold(reclaim_after, window, 2 * FIRST_HOLD_SECS, "then doubles");
+    pool.run_out(only, r.a).await;
+
+    // An empty release in the same row holds its full step.
+    let held = take(store, &r, r.a, only).await;
+    let window = release(store, &held, r.a).await;
+    let (count, reclaim_after) = pool.backoff(only, r.a).await;
+    assert_eq!(count, 4);
+    assert_hold(reclaim_after, window, 8 * FIRST_HOLD_SECS, "an empty one");
+    pool.run_out(only, r.a).await;
+
+    // The member's own message ends the row, and the next usage-only
+    // release is the first of a new one.
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&spend(&held))
+        .await
+        .expect("usage");
+    say(store, only, r.a).await;
+    release(store, &held, r.a).await;
+    assert_eq!(pool.backoff(only, r.a).await, (0, None), "its own message");
+    // Out of the next hold's clock slack, so it is not that hold's progress.
+    pool.age_messages(only).await;
+    let held = take(store, &r, r.a, only).await;
+    store
+        .report_accounted_usage(&spend(&held))
+        .await
+        .expect("usage");
+    release(store, &held, r.a).await;
+    assert_eq!(
+        pool.backoff(only, r.a).await,
+        (1, None),
+        "a new row starts with nothing held"
+    );
 }
 
 /// 5: a restart's release of every claim, a lapse taken over by `claim_next`
@@ -565,6 +636,7 @@ async fn run_suite(store: &dyn Store, pool: &Pool) {
     the_member_is_handed_the_thread_again_once_the_hold_runs_out(store, pool).await;
     consecutive_empty_releases_double_the_hold_up_to_its_cap(store, pool).await;
     a_release_that_showed_progress_resets_the_backoff(store, pool).await;
+    a_usage_report_spares_only_the_first_release_in_a_row_its_hold(store, pool).await;
     a_restart_a_lapse_and_a_decline_leave_the_backoff_alone(store, pool).await;
     another_workspace_neither_sets_nor_feels_the_backoff(store, pool).await;
 }

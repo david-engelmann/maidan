@@ -3462,12 +3462,13 @@ pub trait AssignmentStore: Send + Sync {
     /// exist; [`StoreError::ClaimLost`] if the caller isn't the holder, the
     /// token is stale, or the lease expired. A status the holder declared on
     /// the thread is dropped with the claim; one another member declared
-    /// stays. A hold in which the member reported no usage under the lease,
-    /// posted no message of its own and stored no result is an empty release:
-    /// `claim_next` then skips the thread for this member until a backoff
-    /// that doubles with each empty release in a row runs out
-    /// (`claim_next::backed_off`); a release that showed progress
-    /// ends it.
+    /// stays. A hold in which the member posted no message of its own and
+    /// stored no result is an empty release: `claim_next` then skips the
+    /// thread for this member until a backoff that doubles with each empty
+    /// release in a row runs out (`claim_next::backed_off`). Usage reported
+    /// under the lease takes one step off, so the first such release in a row
+    /// holds nothing (`claim_next::release_hold_secs`); a release that showed
+    /// a message or a result ends it.
     async fn release_claim(
         &self,
         thread_id: ThreadId,

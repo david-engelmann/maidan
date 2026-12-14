@@ -64,13 +64,15 @@ pub async fn record_in_tx(
 }
 
 /// Judge `member_id`'s plain release of `thread_id`, the claim under
-/// `lease_id` taken at `claimed_at`, on the release's transaction. An empty
-/// hold (no usage reported under the lease, no message of the member's own
-/// posted on the thread, no result stored) counts one more empty release in a
-/// row and holds the thread back from the member until `now` plus
-/// [`crate::claim_next::empty_release_backoff_secs`] of that count; a hold
-/// that showed any of them resets both. A decline, a restart's release and a
-/// lapse never come here, so they leave the backoff as it was.
+/// `lease_id` taken at `claimed_at`, on the release's transaction. A hold
+/// with no message of the member's own posted on the thread and no result
+/// stored counts one more empty release in a row and holds the thread back
+/// from the member until `now` plus
+/// [`crate::claim_next::empty_release_backoff_secs`] of that count, unless it
+/// reported usage under the lease and is the first in its row
+/// ([`crate::claim_next::release_hold_secs`]); a message or a result resets
+/// both. A decline, a restart's release and a lapse never come here, so they
+/// leave the backoff as it was.
 pub(crate) async fn record_release_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     thread_id: ThreadId,
@@ -83,11 +85,11 @@ pub(crate) async fn record_release_in_tx(
     // claim from the app's: the window opens early by the skew allowed for.
     // Usage is read by the claim's own token, which needs no clock.
     let since = claimed_at - Duration::seconds(crate::claim_next::HOLD_CLOCK_SLACK_SECS);
-    let progressed: bool = sqlx::query(
+    let judged = sqlx::query(
         "SELECT EXISTS (
                     SELECT 1 FROM maidan_usage_ledger u
-                    WHERE u.thread_id = $1 AND u.claim_lease_id = $3)
-                OR EXISTS (
+                    WHERE u.thread_id = $1 AND u.claim_lease_id = $3) AS used,
+                EXISTS (
                     SELECT 1 FROM maidan_messages m
                     WHERE m.thread_id = $1 AND m.author_id = $2 AND m.posted_at >= $4)
                 OR EXISTS (
@@ -99,8 +101,8 @@ pub(crate) async fn record_release_in_tx(
     .bind(lease_id.0)
     .bind(since)
     .fetch_one(&mut **tx)
-    .await?
-    .get("progressed");
+    .await?;
+    let (used, progressed): (bool, bool) = (judged.get("used"), judged.get("progressed"));
     if progressed {
         sqlx::query(
             "UPDATE maidan_thread_workers SET empty_releases = 0, reclaim_after = NULL
@@ -124,7 +126,7 @@ pub(crate) async fn record_release_in_tx(
     .await?
     .map_or(0, |row| row.get("empty_releases"));
     let count = previous.saturating_add(1);
-    let hold = crate::claim_next::empty_release_backoff_secs(i64::from(count));
+    let hold = crate::claim_next::release_hold_secs(i64::from(count), used);
     // An upsert, since a claim older than the workers table has no row; the
     // member did hold the thread, so the row it gains is true.
     sqlx::query(
@@ -136,7 +138,7 @@ pub(crate) async fn record_release_in_tx(
     .bind(thread_id.0)
     .bind(member_id.0)
     .bind(count)
-    .bind(now + Duration::seconds(hold))
+    .bind(hold.map(|secs| now + Duration::seconds(secs)))
     .execute(&mut **tx)
     .await?;
     Ok(())

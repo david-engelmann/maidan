@@ -36,13 +36,17 @@
 //! with an `own_family` decline ([`crate::review_family::declined_by`]).
 //! A thread is not handed back to a member whose last plain release of it was
 //! empty ([`backed_off`]) until that release's hold runs out: a claimant that
-//! cannot work (its provider has no balance, say) and lets go without a usage
-//! report, a message of its own or a result is otherwise handed the same
-//! thread at once, since the oldest work comes first and [`warm_for`] breaks
-//! ties toward the last holder. The hold doubles with each empty release in a row, from
+//! cannot work (its provider has no balance, say) and lets go without a
+//! message of its own or a result is otherwise handed the same thread at once,
+//! since the oldest work comes first and [`warm_for`] breaks ties toward the
+//! last holder. The hold doubles with each empty release in a row, from
 //! [`EMPTY_RELEASE_BACKOFF_SECS`] to [`EMPTY_RELEASE_BACKOFF_MAX_SECS`]; every
 //! other member is handed the thread meanwhile, and unlike a decline it
-//! expires, since a plain release may be transient.
+//! expires, since a plain release may be transient. A usage report under the
+//! claim takes one step off ([`release_hold_secs`]): a run stopped part way
+//! reports its usage and should get its thread back at once, but a seat that
+//! spends on a thread and lets go of it again with nothing to show (a model
+//! whose every tool call was refused, say) was re-handed it every few minutes.
 //! It goes only to a member who may read it:
 //! the channel is in the member's workspace, a `__dm__` thread needs the member
 //! in its DM or group DM, a private channel needs a `channel_members` row. The
@@ -270,12 +274,28 @@ pub(crate) fn empty_release_backoff_secs(empty_releases: i64) -> i64 {
     (EMPTY_RELEASE_BACKOFF_SECS << doublings).min(EMPTY_RELEASE_BACKOFF_MAX_SECS)
 }
 
+/// The hold, in seconds, after the `empty_releases`-th release in a row whose
+/// hold showed no message of the member's own and no result; `used` when the
+/// member reported usage under that claim. Usage takes one step off, so the
+/// first such release in a row that reported usage holds nothing (a run that
+/// was stopped part way picks its thread up again), and the second holds as
+/// a first empty release does. `None` holds nothing.
+pub(crate) fn release_hold_secs(empty_releases: i64, used: bool) -> Option<i64> {
+    let steps = if used {
+        empty_releases.saturating_sub(1)
+    } else {
+        empty_releases
+    };
+    (steps >= 1).then(|| empty_release_backoff_secs(steps))
+}
+
 /// True when `member`'s last plain release of `cand` was empty and its hold
 /// has not run out at `clock`. An empty release is a plain `release_claim`
-/// (no decline) in whose hold the member reported no usage, posted no message
-/// of its own and stored no result; the release path sets `reclaim_after` and
-/// a release that showed progress clears it. A restart's release of every
-/// claim, a lapse, and a decline leave it as it was. Only `claim_next` reads
+/// (no decline) in whose hold the member posted no message of its own and
+/// stored no result; the release path sets `reclaim_after`
+/// ([`release_hold_secs`]) and a release that showed a message or a result
+/// clears it. A restart's release of every claim, a lapse, and a decline
+/// leave it as it was. Only `claim_next` reads
 /// it, and a queue count read for that member as its claimer: everyone else
 /// is still handed the thread, and a direct claim or assign is the caller's
 /// explicit choice.
@@ -428,6 +448,19 @@ mod tests {
         assert_eq!(
             empty_release_backoff_secs(i64::MAX),
             EMPTY_RELEASE_BACKOFF_MAX_SECS
+        );
+    }
+
+    #[test]
+    fn a_usage_report_takes_one_step_off_the_hold() {
+        assert_eq!(release_hold_secs(1, false), Some(300));
+        assert_eq!(release_hold_secs(1, true), None);
+        assert_eq!(release_hold_secs(2, true), Some(300));
+        assert_eq!(release_hold_secs(2, false), Some(600));
+        assert_eq!(release_hold_secs(3, true), Some(600));
+        assert_eq!(
+            release_hold_secs(i64::MAX, true),
+            Some(EMPTY_RELEASE_BACKOFF_MAX_SECS)
         );
     }
 
