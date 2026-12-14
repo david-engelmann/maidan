@@ -213,7 +213,10 @@ fn open_threads(scope: QueueScope, sql: &QueueSql<'_>, as_claimer: bool) -> Stri
     let readable = claim_next::readable_by(reader, dm_channel);
     let served = claim_next::served_by(repo, engine, kind);
     let taken = if as_claimer {
-        format!("AND {}", claim_next::takes(reader, clock, later_than))
+        format!(
+            "AND {}",
+            claim_next::takes(reader, clock, later_than, dm_channel)
+        )
     } else {
         String::new()
     };

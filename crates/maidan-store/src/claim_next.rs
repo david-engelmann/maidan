@@ -47,6 +47,14 @@
 //! reports its usage and should get its thread back at once, but a seat that
 //! spends on a thread and lets go of it again with nothing to show (a model
 //! whose every tool call was refused, say) was re-handed it every few minutes.
+//! A thread whose attributes name a `preferred_claimant` goes to that member
+//! first: until its `prefer_until`, no other member is handed it while that
+//! member may take it ([`preferred_elsewhere`]), and among work of equal aged
+//! priority that member is handed it first ([`preferred_rank`]). The turn
+//! ends early when the member could not be handed the thread (the family
+//! guard, a decline, a backoff, a freeze or a missing skill refuses it, it
+//! cannot read the thread, or it is erased or deactivated), so a turn never
+//! holds work for a member who cannot have it.
 //! It goes only to a member who may read it:
 //! the channel is in the member's workspace, a `__dm__` thread needs the member
 //! in its DM or group DM, a private channel needs a `channel_members` row. The
@@ -55,9 +63,11 @@
 //! exempts the shared `__dm__` channel, so any member of a workspace could be
 //! handed a DM thread between two others.
 
-use maidan_types::{ChannelId, WorkspaceId};
+use chrono::{DateTime, Utc};
+use maidan_types::{ChannelId, WorkspaceId, PREFER_MAX_SECS};
 
 use crate::claimability::{self, ThreadSql};
+use crate::error::StoreError;
 use crate::thread_access::readable_thread;
 
 /// Where `claim_next` looks for work.
@@ -190,9 +200,10 @@ pub(crate) fn candidate_select(scope: ClaimScope, columns: &str, sql: &ClaimSql<
         ClaimScope::Workspace(_) => format!("ch.workspace_id = {scope_id}"),
     };
     let readable = readable_by(member, dm_channel);
+    let preferred = preferred_rank(member, clock, later_than);
     let warm = warm_for(member);
     let warming = sibling_warming(now, warm_hold_since, warm_ttl_since, later_than);
-    let takes = takes(member, clock, later_than);
+    let takes = takes(member, clock, later_than, dm_channel);
     let claimable = claimability::claimable(&ThreadSql {
         now,
         lapsed_worked_secs,
@@ -210,20 +221,103 @@ pub(crate) fn candidate_select(scope: ClaimScope, columns: &str, sql: &ClaimSql<
            AND {readable}
            AND NOT {warming}
          ORDER BY (COALESCE(p.priority, 0) + {hours_waiting}) DESC,
-                  {warm} DESC, {lane_rank} ASC, cand.created_at ASC, cand.id ASC
+                  {preferred} DESC, {warm} DESC, {lane_rank} ASC, cand.created_at ASC, cand.id ASC
          LIMIT 1"
     )
 }
 
-/// True when `cand` is work `member` may be handed at all: it has every skill
-/// the thread requires, is not frozen, is not of the model family that wrote
-/// the change a review reviews, has not declined it as its own family's, and
-/// is not [`backed_off`] from it at `clock` (compared by `later_than`, as
-/// [`ClaimSql`] spells both). `claim_next` applies it, and a workspace queue
-/// count read for a claimer ([`maidan_types::QueueClaimer`]) applies the same
-/// clause, so that count's `ready` is what `claim_next` would hand the
-/// claimer.
-pub(crate) fn takes(member: &str, clock: &str, later_than: &str) -> String {
+/// True when `cand` is work `member` may be handed at all: [`may_take`], and
+/// the thread is not [`preferred_elsewhere`]. `claim_next` applies it, and a
+/// workspace queue count read for a claimer ([`maidan_types::QueueClaimer`])
+/// applies the same clause, so that count's `ready` is what `claim_next`
+/// would hand the claimer.
+pub(crate) fn takes(member: &str, clock: &str, later_than: &str, dm_channel: &str) -> String {
+    let may = may_take(member, clock, later_than);
+    let elsewhere = preferred_elsewhere(member, clock, later_than, dm_channel);
+    format!("({may} AND NOT {elsewhere})")
+}
+
+/// True when `cand` is held for another member's turn: its attributes name a
+/// `preferred_claimant` other than `member`, the turn has not ended at
+/// `clock` (`prefer_until`, compared by `later_than`), and that member could
+/// be handed the thread now: it [`may_take`] it, may read it
+/// ([`readable_by`]), and can still sign in (not erased, not deactivated by
+/// SCIM, the rule a token check applies). A preferred member who cannot (the
+/// family guard, a decline, a backoff, a freeze or a missing skill refuses
+/// it, it left the private channel or the DM, or it is gone) holds nothing,
+/// so its turn never keeps work from everyone. One at its WIP limit keeps its
+/// turn: it is busy, not refused, and the turn's end bounds the wait.
+pub(crate) fn preferred_elsewhere(
+    member: &str,
+    clock: &str,
+    later_than: &str,
+    dm_channel: &str,
+) -> String {
+    let live = later_than
+        .replace("{col}", "pa.prefer_until")
+        .replace("{t}", clock);
+    let theirs = may_take("pa.preferred_claimant", clock, later_than);
+    let reads = readable_by("pa.preferred_claimant", dm_channel);
+    format!(
+        "EXISTS (SELECT 1 FROM maidan_thread_attributes pa
+                 WHERE pa.thread_id = cand.id AND pa.preferred_claimant IS NOT NULL
+                   AND pa.preferred_claimant <> {member} AND {live} AND {theirs}
+                   AND {reads}
+                   AND EXISTS (
+                       SELECT 1 FROM maidan_members pm
+                       WHERE pm.id = pa.preferred_claimant AND pm.tombstoned_at IS NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM maidan_scim_users pu
+                             WHERE pu.member_id = pm.id AND NOT pu.active
+                         )
+                   ))"
+    )
+}
+
+/// 1 when `cand`'s preferred claimant is `member` and its turn has not ended
+/// at `clock`, else 0: among work of equal aged priority the member is handed
+/// the thread kept for it first, rather than older work anyone may take.
+pub(crate) fn preferred_rank(member: &str, clock: &str, later_than: &str) -> String {
+    let live = later_than
+        .replace("{col}", "pr.prefer_until")
+        .replace("{t}", clock);
+    format!(
+        "(CASE WHEN EXISTS (
+             SELECT 1 FROM maidan_thread_attributes pr
+             WHERE pr.thread_id = cand.id AND pr.preferred_claimant = {member} AND {live}
+         ) THEN 1 ELSE 0 END)"
+    )
+}
+
+/// How far past [`PREFER_MAX_SECS`] a `prefer_until` may still be set: the
+/// producer computes it from its own clock, which may run ahead of the
+/// server's.
+pub(crate) const PREFER_CLOCK_SLACK_SECS: i64 = 60;
+
+/// Refuse a `prefer_until` more than [`PREFER_MAX_SECS`] (and
+/// [`PREFER_CLOCK_SLACK_SECS`]) after `now`. One already past is accepted: it
+/// holds nothing back, and a client restating the attributes it read must not
+/// be refused for it.
+pub(crate) fn refuse_far_preference(
+    until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), StoreError> {
+    if until - now > chrono::Duration::seconds(PREFER_MAX_SECS + PREFER_CLOCK_SLACK_SECS) {
+        return Err(StoreError::InvalidInput(format!(
+            "prefer_until is at most {PREFER_MAX_SECS} seconds from now: a preferred claimant's turn is short"
+        )));
+    }
+    Ok(())
+}
+
+/// True when `member` may be handed `cand` at all, whoever else it is kept
+/// for: it has every skill the thread requires, is not frozen, is not of the
+/// model family that wrote the change a review reviews, has not declined it
+/// as its own family's, and is not [`backed_off`] from it at `clock`
+/// (compared by `later_than`, as [`ClaimSql`] spells both). `member` is any
+/// SQL naming a member id, so [`preferred_elsewhere`] asks it of the
+/// preferred claimant.
+pub(crate) fn may_take(member: &str, clock: &str, later_than: &str) -> String {
     let refused = crate::review_family::refused_to(member);
     let declined = crate::review_family::declined_by(member);
     let backed_off = backed_off(member, clock, later_than);
@@ -468,5 +562,19 @@ mod tests {
     fn a_count_below_one_still_holds_for_the_first_step() {
         assert_eq!(empty_release_backoff_secs(0), EMPTY_RELEASE_BACKOFF_SECS);
         assert_eq!(empty_release_backoff_secs(-4), EMPTY_RELEASE_BACKOFF_SECS);
+    }
+
+    #[test]
+    fn a_preferred_turn_ends_within_the_hour() {
+        let now: DateTime<Utc> = "2026-12-14T15:00:00Z".parse().unwrap();
+        let ahead = |secs: i64| now + chrono::Duration::seconds(secs);
+        assert!(refuse_far_preference(ahead(900), now).is_ok());
+        assert!(
+            refuse_far_preference(ahead(PREFER_MAX_SECS + PREFER_CLOCK_SLACK_SECS), now).is_ok()
+        );
+        assert!(refuse_far_preference(ahead(-60), now).is_ok());
+        let err = refuse_far_preference(ahead(PREFER_MAX_SECS + PREFER_CLOCK_SLACK_SECS + 1), now)
+            .unwrap_err();
+        assert!(err.to_string().contains("prefer_until"), "{err}");
     }
 }

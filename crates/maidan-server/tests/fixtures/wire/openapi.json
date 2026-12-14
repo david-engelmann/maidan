@@ -11253,6 +11253,25 @@
               "null"
             ]
           },
+          "prefer_until": {
+            "description": "When `preferred_claimant`'s turn ends, as an RFC 3339 time at most an\nhour after it is set. From then any member may be handed the thread.\nGiven with `preferred_claimant`.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preferred_claimant": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId",
+                "description": "The member `claim_next` hands the thread to first, until\n`prefer_until`, such as the reviewer whose findings a re-review\nanswers. Until then no other member is handed the thread while this\none could be; once it could not (its usage names `author_family`, it\ndeclined the thread, is backed off from it, is frozen, cannot read\nit, or is gone), anyone may. A direct claim or assign is not held to\nit. A member of the thread's workspace, given with `prefer_until`."
+              }
+            ]
+          },
           "repo": {
             "description": "The repository the task changes, as `owner/name` (a GitHub URL is\nread as its `owner/name`). With `linear_issue` it names the half of a\nticket a thread owns, where one ticket has a pull request in each of\nseveral repositories.",
             "type": [

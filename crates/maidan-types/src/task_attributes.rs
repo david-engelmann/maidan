@@ -8,7 +8,10 @@
 //! later, and are stored beside it; a thread nobody ever described reads as
 //! the defaults (a change, no engine, no threat model).
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::MemberId;
 
 /// What kind of work a task is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -462,6 +465,12 @@ impl ClaimDecline {
 /// The most characters an acceptance criterion may hold.
 pub const ACCEPTANCE_MAX_CHARS: usize = 4000;
 
+/// The furthest ahead a `prefer_until` may be, from when it is set: an hour.
+/// A preferred claimant holds the thread back from everyone else, so a turn
+/// that outlived its member (a seat that stopped claiming, say) must still
+/// end soon; a re-review's turn is minutes long.
+pub const PREFER_MAX_SECS: i64 = 3600;
+
 /// A thread's task attributes, whole: setting them replaces every field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -517,6 +526,20 @@ pub struct TaskAttributes {
     /// several repositories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
+    /// The member `claim_next` hands the thread to first, until
+    /// `prefer_until`, such as the reviewer whose findings a re-review
+    /// answers. Until then no other member is handed the thread while this
+    /// one could be; once it could not (its usage names `author_family`, it
+    /// declined the thread, is backed off from it, is frozen, cannot read
+    /// it, or is gone), anyone may. A direct claim or assign is not held to
+    /// it. A member of the thread's workspace, given with `prefer_until`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_claimant: Option<MemberId>,
+    /// When `preferred_claimant`'s turn ends, as an RFC 3339 time at most an
+    /// hour after it is set. From then any member may be handed the thread.
+    /// Given with `preferred_claimant`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer_until: Option<DateTime<Utc>>,
 }
 
 impl TaskAttributes {
@@ -551,6 +574,11 @@ impl TaskAttributes {
                 "author_family `{family}` is not a provider family; use one of {}",
                 known.join(", ")
             ));
+        }
+        if self.preferred_claimant.is_some() != self.prefer_until.is_some() {
+            return Err(
+                "preferred_claimant and prefer_until are given together: a preference ends".into(),
+            );
         }
         self.acceptance = self
             .acceptance
@@ -810,6 +838,44 @@ mod review_family_tests {
         assert!(!serde_json::to_string(&TaskAttributes::default())
             .unwrap()
             .contains("author_family"));
+    }
+
+    #[test]
+    fn a_preferred_claimant_comes_with_the_time_its_turn_ends() {
+        let until: DateTime<Utc> = "2026-12-14T15:00:00Z".parse().unwrap();
+        let member = MemberId::new();
+        let both = TaskAttributes {
+            preferred_claimant: Some(member),
+            prefer_until: Some(until),
+            ..TaskAttributes::default()
+        }
+        .validated()
+        .unwrap();
+        assert_eq!(both.preferred_claimant, Some(member));
+        assert_eq!(both.prefer_until, Some(until));
+        for half in [
+            TaskAttributes {
+                preferred_claimant: Some(member),
+                ..TaskAttributes::default()
+            },
+            TaskAttributes {
+                prefer_until: Some(until),
+                ..TaskAttributes::default()
+            },
+        ] {
+            let err = half.validated().unwrap_err();
+            assert!(err.contains("given together"), "{err}");
+        }
+        let parsed: TaskAttributes = serde_json::from_str(&format!(
+            r#"{{"kind":"review","preferred_claimant":"{}","prefer_until":"2026-12-14T15:00:00Z"}}"#,
+            member.0
+        ))
+        .unwrap();
+        assert_eq!(parsed.preferred_claimant, Some(member));
+        assert_eq!(parsed.prefer_until, Some(until));
+        let unset = serde_json::to_string(&TaskAttributes::default()).unwrap();
+        assert!(!unset.contains("preferred_claimant"), "{unset}");
+        assert!(!unset.contains("prefer_until"), "{unset}");
     }
 
     #[test]

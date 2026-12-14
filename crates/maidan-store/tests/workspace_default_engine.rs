@@ -142,6 +142,8 @@ async fn an_untagged_thread_gets_the_default_on_every_create_path(store: Arc<dyn
         review_family: None,
         author_family: None,
         repo: None,
+        preferred_claimant: None,
+        prefer_until: None,
     };
     let (thread, _) = store
         .create_thread_with_footprint(
