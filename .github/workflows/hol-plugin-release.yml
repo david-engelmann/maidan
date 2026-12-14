@@ -24,7 +24,7 @@ jobs:
       attestations: write
       artifact-metadata: write
       security-events: write
-    uses: hashgraph-online/hol-guard/.github/workflows/plugin-release.yml@a72456acf9a16c461fc6d0a67ce34856fbd52f0e # v3.61.0
+    uses: hashgraph-online/hol-guard/.github/workflows/plugin-release.yml@6da3cd22aa1d7bc0b2e8f20adedcea2c3c3355ce # v3.62.0
     with:
       plugin_dir: plugins/maidan
       fail_on_severity: critical
