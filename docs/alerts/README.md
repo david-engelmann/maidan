@@ -67,7 +67,11 @@ build is silent), and one when a loop:
 It also posts when the database pool is starved: for three minutes in a
 row, five or more requests a minute waited over 2 seconds for a connection
 (sqlx logs each such wait at WARN). A "Resolved" line follows the first
-minute with none.
+minute with none. Each server process watches its own pool, so with several
+replicas only the starved one posts, and a healthy one does not clear its
+alert; a process replaced while starved gets no "Resolved" line. The alert
+reads sqlx's WARN lines, so a `MAIDAN_LOG` that drops them (`error`, say)
+turns it off, as it does the alert for a loop that keeps failing.
 
 The watchdog checks every minute. The same alert posts at most once every
 15 minutes, and a post Slack refuses is retried every minute until it goes.

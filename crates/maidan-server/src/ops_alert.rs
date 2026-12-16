@@ -39,6 +39,10 @@
 //! posted. [`TickWarnings`] counts those warnings wherever they are logged,
 //! and the watchdog raises once three passes in a row have each counted
 //! [`STARVED_ACQUIRES`] or more, and resolves on a pass that counted none.
+//! The condition is this process's own ([`pool_key`]): each replica has its
+//! own pool, so a healthy one must not clear a starved one's alert. It reads
+//! sqlx's WARN lines, so a `MAIDAN_LOG` that drops them turns it off, as it
+//! does the failing-loop alert.
 //!
 //! A tick that hangs is a stall once it has run [`STALL_INTERVALS`] intervals
 //! or [`MAX_TICK_SECS`], whichever is sooner, so a loop that ticks hourly is
@@ -113,8 +117,14 @@ const STARVED_ACQUIRES: u32 = 5;
 /// The pool alert raises after this many starved passes in a row.
 const STARVED_PASSES: u32 = 3;
 
-/// The condition key of the pool alert.
-const POOL_KEY: &str = "db-pool-starved";
+/// The condition key of this process's pool alert. Each replica has its own
+/// pool, so each raises and resolves its own; a process that dies starved
+/// leaves its condition standing in the store under a key no one raises
+/// again, and a "Resolved" line never comes for it.
+fn pool_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| format!("db-pool-starved:{}", uuid::Uuid::now_v7()))
+}
 
 /// Slow acquires logged since the watchdog last looked.
 static SLOW_ACQUIRES: AtomicU32 = AtomicU32::new(0);
@@ -238,9 +248,10 @@ impl AlertLog {
 
     /// Whether the cleared condition `key` owes a "resolved" line: it was
     /// raised, in the store or, while the store did not answer, in memory.
-    /// Either way the next raise posts again. While the store does not
-    /// answer the line waits, so the next pass, clearing it, posts it once.
-    pub async fn may_resolve(&self, key: &str) -> bool {
+    /// Either way the next raise posts again. `None` while the store does
+    /// not answer: the line waits, so the next pass, clearing it, posts it
+    /// once.
+    pub async fn may_resolve(&self, key: &str) -> Option<bool> {
         let in_memory = self
             .sent
             .lock()
@@ -250,7 +261,7 @@ impl AlertLog {
             match store.clear_ops_alert(key).await {
                 Ok(stood) => {
                     self.forget(key);
-                    return stood || in_memory;
+                    return Some(stood || in_memory);
                 }
                 Err(err) => {
                     tracing::warn!(
@@ -258,12 +269,12 @@ impl AlertLog {
                         key,
                         "operator alert state not cleared; the resolved line waits"
                     );
-                    return false;
+                    return None;
                 }
             }
         }
         self.forget(key);
-        in_memory
+        Some(in_memory)
     }
 
     /// Take back a raise whose post Slack refused, so the next raise, in
@@ -618,30 +629,35 @@ enum PoolStep {
 struct PoolWatch {
     /// Starved passes in a row.
     streak: u32,
-    /// A clean pass has resolved since the last raise. A fresh process does
-    /// not know whether the one before it raised, so its first clean pass
-    /// resolves, and the store says whether a "Resolved" line is owed.
-    settled: bool,
+    /// This process raised the condition and has not yet seen it cleared.
+    raised: bool,
 }
 
 impl PoolWatch {
-    /// One pass that counted `slow` slow acquires. A pass with a few is
-    /// neither starved nor clean: it breaks the streak and resolves nothing.
+    /// One pass that counted `slow` slow acquires. Every starved pass from
+    /// the third on raises: [`raise`] posts once per outage, and a post Slack
+    /// refused is taken back for the next raise to post. A pass with a few
+    /// is neither starved nor clean: it breaks the streak and resolves
+    /// nothing.
     fn pass(&mut self, slow: u32) -> PoolStep {
         if slow >= STARVED_ACQUIRES {
             self.streak = self.streak.saturating_add(1);
-            if self.streak == STARVED_PASSES {
-                self.settled = false;
+            if self.streak >= STARVED_PASSES {
+                self.raised = true;
                 return PoolStep::Raise;
             }
             return PoolStep::Nothing;
         }
         self.streak = 0;
-        if slow == 0 && !self.settled {
-            self.settled = true;
+        if slow == 0 && self.raised {
             return PoolStep::Resolve;
         }
         PoolStep::Nothing
+    }
+
+    /// The store took the clearing: the next clean pass has nothing to do.
+    fn settled(&mut self) {
+        self.raised = false;
     }
 }
 
@@ -837,17 +853,23 @@ pub async fn raise(key: &str, text: &str) {
 
 /// The condition [`raise`]d under `key` no longer holds: post `text` if it
 /// had been raised, and let the next raise post again. A no-op when alerts
-/// are off.
-pub async fn resolve(key: &str, text: &str) {
+/// are off. False while the store has not taken the clearing, so the caller
+/// resolves again on its next pass.
+pub async fn resolve(key: &str, text: &str) -> bool {
     let Some(key) = condition_key(key).filter(|_| SENDER.get().is_some()) else {
-        return;
+        return true;
     };
     // A raise still waiting to go is stale once the condition has cleared.
     if let Ok(mut queue) = pending().lock() {
         queue.retain(|(queued, _)| *queued != key);
     }
-    if log().may_resolve(&key).await {
-        post(&key, text).await;
+    match log().may_resolve(&key).await {
+        Some(true) => {
+            post(&key, text).await;
+            true
+        }
+        Some(false) => true,
+        None => false,
     }
 }
 
@@ -947,19 +969,22 @@ pub async fn run(state: AppState, channel: String) {
         match pool.pass(slow) {
             PoolStep::Raise => {
                 raise(
-                    POOL_KEY,
+                    pool_key(),
                     &format!(
-                        ":rotating_light: Maidan's database pool is starved: for {STARVED_PASSES} minutes in a row, {STARVED_ACQUIRES} or more requests a minute waited over 2 seconds for a connection ({slow} in the last minute). Requests slow down, and a client that times out and retries adds to the load. Look at what holds connections (pg_stat_activity); a restart frees the pool."
+                        ":rotating_light: Maidan's database pool is starved on one of its processes: for {STARVED_PASSES} minutes in a row, {STARVED_ACQUIRES} or more requests a minute waited over 2 seconds for a connection ({slow} in the last minute). Requests slow down, and a client that times out and retries adds to the load. Look at what holds connections (pg_stat_activity); a restart frees the pool."
                     ),
                 )
                 .await;
             }
             PoolStep::Resolve => {
-                resolve(
-                    POOL_KEY,
+                if resolve(
+                    pool_key(),
                     "Resolved: Maidan's database pool hands out connections without a wait again.",
                 )
-                .await;
+                .await
+                {
+                    pool.settled();
+                }
             }
             PoolStep::Nothing => {}
         }
@@ -1156,15 +1181,20 @@ mod tests {
             .any(|(name, _, _)| *name == "test_slow"));
     }
 
-    /// The 2026-12-07 starvation: three minutes in a row of slow acquires
-    /// raise once, a minute with a few breaks the streak without resolving,
-    /// and a clean minute resolves once. A fresh process's first clean pass
-    /// resolves, in case the process before it raised.
+    /// The 2026-12-07 starvation: from the third starved minute in a row
+    /// every pass raises (the store posts once per outage, and a refused
+    /// post is raised again), a minute with a few breaks the streak without
+    /// resolving, and clean minutes resolve until the store takes it. A
+    /// process that never raised resolves nothing, so a healthy replica
+    /// cannot clear a starved one's alert.
     #[test]
     fn a_starved_pool_raises_after_three_minutes_and_a_clean_one_resolves() {
         let mut pool = PoolWatch::default();
-        assert_eq!(pool.pass(0), PoolStep::Resolve, "a fresh process settles");
-        assert_eq!(pool.pass(0), PoolStep::Nothing);
+        assert_eq!(
+            pool.pass(0),
+            PoolStep::Nothing,
+            "never raised, nothing to clear"
+        );
         assert_eq!(pool.pass(STARVED_ACQUIRES), PoolStep::Nothing);
         assert_eq!(pool.pass(40), PoolStep::Nothing);
         assert_eq!(
@@ -1172,13 +1202,31 @@ mod tests {
             PoolStep::Nothing,
             "a few breaks the streak"
         );
+        assert_eq!(pool.pass(0), PoolStep::Nothing, "a streak is not a raise");
         assert_eq!(pool.pass(40), PoolStep::Nothing);
         assert_eq!(pool.pass(40), PoolStep::Nothing);
         assert_eq!(pool.pass(40), PoolStep::Raise);
-        assert_eq!(pool.pass(40), PoolStep::Nothing, "raised once per outage");
+        assert_eq!(
+            pool.pass(40),
+            PoolStep::Raise,
+            "raised again until it posts"
+        );
         assert_eq!(pool.pass(2), PoolStep::Nothing, "a few is not clean");
         assert_eq!(pool.pass(0), PoolStep::Resolve);
+        assert_eq!(
+            pool.pass(0),
+            PoolStep::Resolve,
+            "resolved again while the store has not taken it"
+        );
+        pool.settled();
         assert_eq!(pool.pass(0), PoolStep::Nothing, "resolved once");
+    }
+
+    /// The key is this process's own and the same on every call.
+    #[test]
+    fn the_pool_alert_key_is_one_per_process() {
+        assert_eq!(pool_key(), pool_key());
+        assert!(pool_key().starts_with("db-pool-starved:"));
     }
 
     /// A slow acquire is counted wherever it is logged, inside a tick or
