@@ -89,11 +89,11 @@ async fn a_condition_that_clears_and_comes_back_posts_again(store: Arc<dyn Store
     assert!(log.may_raise(DENIED, "standing", 0).await);
     let restarted = AlertLog::new(Some(store.clone()));
     assert!(
-        restarted.may_resolve(DENIED).await,
+        restarted.may_resolve(DENIED).await == Some(true),
         "the clear owes a resolved line, even from another process"
     );
     assert!(
-        !restarted.may_resolve(DENIED).await,
+        restarted.may_resolve(DENIED).await == Some(false),
         "a condition that stays clear is resolved once"
     );
     assert!(
@@ -194,15 +194,15 @@ async fn an_unreachable_store_falls_back_to_the_in_memory_window() {
     assert!(!log.may_raise(DENIED, "standing", REPEAT_SECS - 1).await);
     assert!(log.may_raise(DENIED, "standing", REPEAT_SECS).await);
     assert!(
-        !log.may_resolve(DENIED).await,
-        "the resolved line waits for the store"
+        log.may_resolve(DENIED).await.is_none(),
+        "the resolved line waits for the store, which says it has not cleared"
     );
     assert!(log.may_raise("boot:C0123ABCDE", "v438.0.0", 0).await);
 
     let memory = AlertLog::new(None);
     assert!(memory.may_raise(DENIED, "standing", 0).await);
-    assert!(memory.may_resolve(DENIED).await);
-    assert!(!memory.may_resolve(DENIED).await);
+    assert_eq!(memory.may_resolve(DENIED).await, Some(true));
+    assert_eq!(memory.may_resolve(DENIED).await, Some(false));
     assert!(
         memory.may_raise(DENIED, "standing", 60).await,
         "back again, it posts"

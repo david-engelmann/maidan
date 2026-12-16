@@ -1178,10 +1178,30 @@ pub async fn report_thread_usage(
     let thread_id = ThreadId(id);
     maidan_auth::ensure_thread_access(state.store.as_ref(), &auth, thread_id).await?;
     let reporter = auth.member_id();
-    let (report, stored) = state
+    let (report, stored) = match state
         .store
         .report_accounted_usage(&body.into_new(thread_id, reporter))
-        .await?;
+        .await
+    {
+        Ok(reported) => reported,
+        Err(err) => {
+            // A refusal says why only in the response body, which the
+            // reporter may never log: on 2026-12-12 a seat's 409s could not
+            // be read from the server's log. Store-made text with ids only.
+            if matches!(
+                err,
+                maidan_store::StoreError::Conflict(_) | maidan_store::StoreError::ClaimLost(_)
+            ) {
+                tracing::info!(
+                    thread_id = %thread_id.0,
+                    reporter = %reporter.0,
+                    reason = %err,
+                    "usage report refused"
+                );
+            }
+            return Err(err.into());
+        }
+    };
     for stored in stored {
         publish_stored(&state, stored).await;
     }

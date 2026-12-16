@@ -96,8 +96,9 @@ version = "1.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-credential-types]]
-version = "1.3.1"
+version = "1.3.2"
 criteria = "safe-to-deploy"
+notes = "Weekly Dependabot cargo group. Source diff from 1.3.1 read: the manifest only (raised floors on aws-smithy-runtime-api, aws-smithy-types and zeroize), no code change."
 
 [[exemptions.aws-lc-rs]]
 version = "1.18.2"
@@ -173,9 +174,9 @@ version = "1.16.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.aws-smithy-runtime-api]]
-version = "1.22.1"
+version = "1.22.3"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group. Source diff from 1.22.0 read: a header-parsing change in src/http/header_parse.rs, no unsafe, no new I/O."
+notes = "Weekly Dependabot cargo group. Source diff from 1.22.1 read: EndpointPrefix now refuses anything outside a host name (ASCII letters, digits, '-' and '.'), with small header, request and response helper changes. No unsafe, no new I/O, no build script."
 
 [[exemptions.aws-smithy-runtime-api-macros]]
 version = "1.2.0"
@@ -279,9 +280,9 @@ version = "0.10.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.chrono]]
-version = "0.4.45"
+version = "0.4.46"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Weekly Dependabot cargo group. Source diff from 0.4.45 scanned: the wasm cfg widened from wasm32 to the wasm family, formatting, serde and local-offset changes. No unsafe added, no build script, no new dependency."
 
 [[exemptions.clap]]
 version = "4.6.7"
@@ -664,9 +665,9 @@ version = "0.4.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.hyper]]
-version = "1.12.0"
+version = "1.13.1"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Weekly Dependabot cargo group. Source diff from 1.12.0 read in the HTTP/1 parsing paths: chunked trailers refuse a bare LF line ending, a response with Transfer-Encoding drops Content-Length, an upgrade is cancelled on a response other than 101 or a successful CONNECT; the rest is lint cleanup. No unsafe added, no build script, no new dependency."
 
 [[exemptions.hyper-named-pipe]]
 version = "0.1.0"
@@ -1224,8 +1225,9 @@ version = "1.1.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustls]]
-version = "0.23.46"
+version = "0.23.49"
 criteria = "safe-to-deploy"
+notes = "Weekly Dependabot cargo group. Source diff from 0.23.46 scanned: key-exchange order (post-quantum hybrid first, P-384 before P-256 for classical), QUIC checks moved into ClientConfig::check_quic and ServerConfig::quic_initial_suite, the ring default provider deprecated. No unsafe added, no build script, no new dependency."
 
 [[exemptions.rustls-native-certs]]
 version = "0.8.3"
@@ -1518,14 +1520,14 @@ version = "0.7.18"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic]]
-version = "0.14.9"
+version = "0.14.10"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Weekly Dependabot cargo group. Changelog and source diff from 0.14.9 scanned: a cancelled request no longer ends with END_STREAM, a unary request is checked for one message and EOS, a body that ends partway is INTERNAL. No unsafe added, no build script; the lockfile gains no crate."
 
 [[exemptions.tonic-prost]]
-version = "0.14.9"
+version = "0.14.10"
 criteria = "safe-to-deploy"
-notes = "Patch bump from the weekly Dependabot cargo group; no imported audit covers this version yet."
+notes = "Weekly Dependabot cargo group. Source diff from 0.14.9 read: a codec test gated to 64-bit targets and manifest lint tables. No unsafe, no build script."
 
 [[exemptions.tonic-types]]
 version = "0.14.9"

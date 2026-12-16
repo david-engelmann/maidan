@@ -853,7 +853,8 @@ example [Grafana dashboard](https://github.com/david-engelmann/maidan/blob/main/
 and a set of [alert rules](https://github.com/david-engelmann/maidan/blob/main/docs/alerts/README.md),
 tested with `scripts/check-alert-rules.sh`. Without Prometheus,
 `MAIDAN_OPS_ALERT_CHANNEL` posts to Slack when a background loop panics,
-stalls or keeps failing.
+stalls or keeps failing, and when requests keep waiting for a database
+connection.
 
 | Metric | Watch for |
 |---|---|
