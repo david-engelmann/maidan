@@ -64,6 +64,11 @@ build is silent), and one when a loop:
   running, but failing);
 - has exited.
 
+It also posts when the database pool is starved: for three minutes in a
+row, five or more requests a minute waited over 2 seconds for a connection
+(sqlx logs each such wait at WARN). A "Resolved" line follows the first
+minute with none.
+
 The watchdog checks every minute. The same alert posts at most once every
 15 minutes, and a post Slack refuses is retried every minute until it goes.
 

@@ -33,6 +33,13 @@
 //! pass rather than lost, and a watchdog that wakes long after it slept takes
 //! the host to have been suspended, not every loop to have stalled at once.
 //!
+//! A starved database pool is a condition too. On 2026-12-07 one instance's
+//! pool made requests wait 2 to 4 seconds for a connection for 22 hours:
+//! sqlx said so at WARN on every slow acquire, no loop failed, and nothing
+//! posted. [`TickWarnings`] counts those warnings wherever they are logged,
+//! and the watchdog raises once three passes in a row have each counted
+//! [`STARVED_ACQUIRES`] or more, and resolves on a pass that counted none.
+//!
 //! A tick that hangs is a stall once it has run [`STALL_INTERVALS`] intervals
 //! or [`MAX_TICK_SECS`], whichever is sooner, so a loop that ticks hourly is
 //! not given three hours. A loop that ends without saying so (it returned,
@@ -52,6 +59,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -92,6 +100,24 @@ const FAULT_FAIL_TICKS: u32 = 3;
 
 /// Log targets whose warnings say a tick was slow, not that it failed.
 const NOT_FAILURES: [&str; 1] = ["sqlx"];
+
+/// sqlx's target for a pool acquire that waited past its slow threshold
+/// (2 seconds unless a pool sets another), logged at WARN.
+const SLOW_ACQUIRE_TARGET: &str = "sqlx::pool::acquire";
+
+/// A watchdog pass that counted this many slow acquires is a starved minute.
+/// A burst after a wake or a deploy reaches a few; a pool with no connection
+/// to spare reaches dozens.
+const STARVED_ACQUIRES: u32 = 5;
+
+/// The pool alert raises after this many starved passes in a row.
+const STARVED_PASSES: u32 = 3;
+
+/// The condition key of the pool alert.
+const POOL_KEY: &str = "db-pool-starved";
+
+/// Slow acquires logged since the watchdog last looked.
+static SLOW_ACQUIRES: AtomicU32 = AtomicU32::new(0);
 
 static CHANNEL: OnceLock<String> = OnceLock::new();
 static SENDER: OnceLock<Arc<dyn SlackSender>> = OnceLock::new();
@@ -552,6 +578,12 @@ impl Visit for Fields {
 impl<S: Subscriber> Layer<S> for TickWarnings {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
         let meta = event.metadata();
+        // Counted wherever it is logged: a request handler waits for a
+        // connection far more often than a loop's tick does.
+        if meta.target() == SLOW_ACQUIRE_TARGET && *meta.level() <= Level::WARN {
+            SLOW_ACQUIRES.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         if *meta.level() > Level::WARN
             || NOT_FAILURES
                 .iter()
@@ -570,6 +602,46 @@ impl<S: Subscriber> Layer<S> for TickWarnings {
             (None, None) => meta.name().to_string(),
         };
         note_warning(name, warning);
+    }
+}
+
+/// What the watchdog does about the database pool after one pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PoolStep {
+    Raise,
+    Resolve,
+    Nothing,
+}
+
+/// The pool's standing across watchdog passes.
+#[derive(Debug, Default)]
+struct PoolWatch {
+    /// Starved passes in a row.
+    streak: u32,
+    /// A clean pass has resolved since the last raise. A fresh process does
+    /// not know whether the one before it raised, so its first clean pass
+    /// resolves, and the store says whether a "Resolved" line is owed.
+    settled: bool,
+}
+
+impl PoolWatch {
+    /// One pass that counted `slow` slow acquires. A pass with a few is
+    /// neither starved nor clean: it breaks the streak and resolves nothing.
+    fn pass(&mut self, slow: u32) -> PoolStep {
+        if slow >= STARVED_ACQUIRES {
+            self.streak = self.streak.saturating_add(1);
+            if self.streak == STARVED_PASSES {
+                self.settled = false;
+                return PoolStep::Raise;
+            }
+            return PoolStep::Nothing;
+        }
+        self.streak = 0;
+        if slow == 0 && !self.settled {
+            self.settled = true;
+            return PoolStep::Resolve;
+        }
+        PoolStep::Nothing
     }
 }
 
@@ -843,6 +915,7 @@ pub async fn run(state: AppState, channel: String) {
     // Every loop registers at boot, so one watchdog pass is long enough to
     // tell a fault aimed at a loop that never started.
     let mut first_pass = true;
+    let mut pool = PoolWatch::default();
     loop {
         let slept_from = now();
         tokio::time::sleep(Duration::from_secs(WATCHDOG_SECS)).await;
@@ -870,6 +943,26 @@ pub async fn run(state: AppState, channel: String) {
             restart_clocks(at);
         }
         retry_pending().await;
+        let slow = SLOW_ACQUIRES.swap(0, Ordering::Relaxed);
+        match pool.pass(slow) {
+            PoolStep::Raise => {
+                raise(
+                    POOL_KEY,
+                    &format!(
+                        ":rotating_light: Maidan's database pool is starved: for {STARVED_PASSES} minutes in a row, {STARVED_ACQUIRES} or more requests a minute waited over 2 seconds for a connection ({slow} in the last minute). Requests slow down, and a client that times out and retries adds to the load. Look at what holds connections (pg_stat_activity); a restart frees the pool."
+                    ),
+                )
+                .await;
+            }
+            PoolStep::Resolve => {
+                resolve(
+                    POOL_KEY,
+                    "Resolved: Maidan's database pool hands out connections without a wait again.",
+                )
+                .await;
+            }
+            PoolStep::Nothing => {}
+        }
         for name in take_exited_loops() {
             alert(
                 &format!("exited:{name}"),
@@ -1061,6 +1154,54 @@ mod tests {
         assert!(!failing_loops()
             .iter()
             .any(|(name, _, _)| *name == "test_slow"));
+    }
+
+    /// The 2026-12-07 starvation: three minutes in a row of slow acquires
+    /// raise once, a minute with a few breaks the streak without resolving,
+    /// and a clean minute resolves once. A fresh process's first clean pass
+    /// resolves, in case the process before it raised.
+    #[test]
+    fn a_starved_pool_raises_after_three_minutes_and_a_clean_one_resolves() {
+        let mut pool = PoolWatch::default();
+        assert_eq!(pool.pass(0), PoolStep::Resolve, "a fresh process settles");
+        assert_eq!(pool.pass(0), PoolStep::Nothing);
+        assert_eq!(pool.pass(STARVED_ACQUIRES), PoolStep::Nothing);
+        assert_eq!(pool.pass(40), PoolStep::Nothing);
+        assert_eq!(
+            pool.pass(STARVED_ACQUIRES - 1),
+            PoolStep::Nothing,
+            "a few breaks the streak"
+        );
+        assert_eq!(pool.pass(40), PoolStep::Nothing);
+        assert_eq!(pool.pass(40), PoolStep::Nothing);
+        assert_eq!(pool.pass(40), PoolStep::Raise);
+        assert_eq!(pool.pass(40), PoolStep::Nothing, "raised once per outage");
+        assert_eq!(pool.pass(2), PoolStep::Nothing, "a few is not clean");
+        assert_eq!(pool.pass(0), PoolStep::Resolve);
+        assert_eq!(pool.pass(0), PoolStep::Nothing, "resolved once");
+    }
+
+    /// A slow acquire is counted wherever it is logged, inside a tick or
+    /// not, and counts against no loop's tick.
+    #[tokio::test]
+    async fn a_slow_acquire_is_counted_and_fails_no_tick() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let _log =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(TickWarnings));
+        let before = SLOW_ACQUIRES.load(Ordering::Relaxed);
+        let _test_acquire = start_loop("test_acquire", Duration::from_secs(60));
+        for _ in 0..3 {
+            guarded_tick("test_acquire", async {
+                tracing::warn!(target: "sqlx::pool::acquire", "acquired connection, but time to acquire exceeded slow threshold");
+            })
+            .await;
+        }
+        tracing::warn!(target: "sqlx::pool::acquire", "acquired connection, but time to acquire exceeded slow threshold");
+        tracing::info!(target: "sqlx::pool::acquire", "acquired connection");
+        assert!(SLOW_ACQUIRES.load(Ordering::Relaxed) >= before + 4);
+        assert!(!failing_loops()
+            .iter()
+            .any(|(name, _, _)| *name == "test_acquire"));
     }
 
     /// A post Slack refused is kept for the next pass, once per key with its
