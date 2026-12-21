@@ -5,7 +5,7 @@
 # the downloadable archive and container cannot drift between separate builds.
 
 # The same runtime base as the server image (crates/maidan-server/Dockerfile).
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:919b768a3ae235c639044797d63c217ccc268d0e4555d706610cd7cc76980db9
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:b5a44dcc898ff8303843118ace1c0ff7be53b260915e3fae8a38112528de4c22
 
 ARG MAIDAN_VERSION
 LABEL org.opencontainers.image.title="Maidan CLI" \
