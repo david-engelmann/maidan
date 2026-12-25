@@ -57,7 +57,8 @@ pub(crate) const DUPLICATE: &str = "EXISTS (SELECT 1 FROM maidan_task_fingerprin
 /// ("Session: ENG-1 ..." against "ENG-1 ..."), so the fingerprint alone misses
 /// it. Closing the thread, or clearing its duplicate link (which records
 /// `cleared_at`), lifts the hold; so does the other thread leaving review.
-/// A cleared hold stays cleared. A thread with no title or description has
+/// Two threads that name different repositories are two halves of the ticket
+/// and never hold each other. A cleared hold stays cleared. A thread with no title or description has
 /// no fingerprint row to clear, so only closing or the review ending lifts it.
 pub(crate) const ISSUE_IN_REVIEW: &str = "EXISTS (SELECT 1 FROM maidan_thread_attributes ia
                         JOIN maidan_channels ich ON ich.id = cand.channel_id
@@ -68,6 +69,7 @@ pub(crate) const ISSUE_IN_REVIEW: &str = "EXISTS (SELECT 1 FROM maidan_thread_at
                         WHERE ia.thread_id = cand.id AND ia.kind = 'change'
                           AND ia.linear_issue IS NOT NULL
                           AND oa.kind = 'change'
+                          AND (oa.repo IS NULL OR ia.repo IS NULL OR oa.repo = ia.repo)
                           AND och.workspace_id = ich.workspace_id
                           AND o.tombstoned_at IS NULL AND o.state = 'in_review'
                           AND NOT EXISTS (SELECT 1 FROM maidan_task_fingerprints cf
