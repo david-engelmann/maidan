@@ -131,10 +131,11 @@ change.
   the workspace set a threshold. Every caller is authenticated (R11): there is
   no `AUTH_DISABLED` (boot refuses it), and a dev stack's first token comes
   from `maidan init` or `MAIDAN_DEV_ADMIN_TOKEN`.
-- **The swarm runs `dev`** (2026-11-07): a private infra repo deploys each
-  `dev` commit whose CI passed to the swarm's own instance (it was a local
-  stack from 2026-10-14). This repo names no private project or deployment;
-  `scripts/check-no-internal-names.sh` enforces it. Coordination with the
+- **This repository is public.** No file, PR, issue, comment or commit message
+  names or describes a private project, repository, ticket or deployment (the
+  maintainer, 2026-12-25). `scripts/check-no-internal-names.sh` catches only
+  the listed names in files; the rest is yours to keep out. An operator's
+  instance may deploy any `dev` commit whose CI passed. Coordination with the
   agents working on this repo is on issue #1495.
 - **Deploy pins move with the release record,** before the tag:
   `scripts/release-record.sh` moves them all, and `scripts/check-deploy-pins.sh`
