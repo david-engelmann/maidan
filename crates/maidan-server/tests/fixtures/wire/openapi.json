@@ -3171,6 +3171,15 @@
         ],
         "type": "string"
       },
+      "DeclineReason": {
+        "description": "Why a claimant released a claim it will not work, as a request spells it.\nRecorded with the release ([`ClaimDecline`]) so `claim_next` does not hand\nthe same thread straight back.\nWithout it a seat with no usage evidence yet passes the review-family\nguard on every pass and is handed the oldest review it just refused.",
+        "enum": [
+          "own_family",
+          "unworkable",
+          "no_capacity"
+        ],
+        "type": "string"
+      },
       "DeferralReason": {
         "description": "Why the claim queue is holding a thread back.",
         "enum": [
@@ -8780,11 +8789,30 @@
       },
       "ReleaseClaim": {
         "additionalProperties": false,
-        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token.",
+        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token. `decline` says why the holder\nwill not work it; there is no free text, so nothing here can carry the\nname of an account or a credential.",
         "properties": {
           "claim_lease_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "decline": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DeclineReason",
+                "description": "Why you will not work this thread. `own_family` (a review of your own\nmodel family's change) and `unworkable` stop `claim-next` handing you\nthis thread; `no_capacity` stops it handing you anything until `until`.\nOmit for a plain release."
+              }
+            ]
+          },
+          "until": {
+            "description": "With `no_capacity` only: when you can work again, at most 31 days\nahead. Omitted, 30 minutes. Claiming a thread directly ends it early.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -27387,7 +27415,7 @@
                 }
               }
             },
-            "description": "Claim released back to the queue (current holder with the matching fencing token)"
+            "description": "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

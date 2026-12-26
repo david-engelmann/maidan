@@ -113,6 +113,9 @@ mod claim_footprints;
 #[path = "../claim_lane_routing.rs"]
 mod claim_lane_routing;
 
+#[path = "../claim_no_capacity.rs"]
+mod claim_no_capacity;
+
 #[path = "../claim_open_only.rs"]
 mod claim_open_only;
 

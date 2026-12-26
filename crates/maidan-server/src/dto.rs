@@ -7,12 +7,13 @@
 use chrono::{DateTime, Utc};
 use maidan_types::{
     ApiTokenId, AppId, AppInstallationId, ApprovalGate, ApprovalGateId, ApprovalRisk, ArtifactKind,
-    BlockedReason, ChannelId, ChannelMemberRole, ContentBlock, DeclaredStatus, DelegationGrantId,
-    EgressSurface, EmailDeliveryMode, EscalationPolicy, EventKind, Footprint, FsmHookId, LandColor,
-    LandGateStatus, Member, MemberFreeze, MemberId, MemberKind, PeerId, QueueClaimer, RecipeSpec,
-    RefSide, RelationKind, ReviewDecision, ShareTicket, SlashCommandId, SlashHandlerKind,
-    TaskAttributes, TaskEngine, TaskKind, ThreadDependency, ThreadId, TokenPolicy, TokenQuota,
-    VoteKind, WaitlistEntry, WaitlistEntryId, WebhookSubscriptionId, Workspace, WorkspaceId,
+    BlockedReason, ChannelId, ChannelMemberRole, ContentBlock, DeclaredStatus, DeclineReason,
+    DelegationGrantId, EgressSurface, EmailDeliveryMode, EscalationPolicy, EventKind, Footprint,
+    FsmHookId, LandColor, LandGateStatus, Member, MemberFreeze, MemberId, MemberKind, PeerId,
+    QueueClaimer, RecipeSpec, RefSide, RelationKind, ReviewDecision, ShareTicket, SlashCommandId,
+    SlashHandlerKind, TaskAttributes, TaskEngine, TaskKind, ThreadDependency, ThreadId,
+    TokenPolicy, TokenQuota, VoteKind, WaitlistEntry, WaitlistEntryId, WebhookSubscriptionId,
+    Workspace, WorkspaceId,
 };
 use maidan_types::{ResultDelivery, ThreadResult};
 use serde::{Deserialize, Serialize};
@@ -286,11 +287,23 @@ pub struct AcknowledgeClaim {
 }
 
 /// Release a claim (graceful handoff): the current holder returns the thread to
-/// the queue by presenting its fencing token.
+/// the queue by presenting its fencing token. `decline` says why the holder
+/// will not work it; there is no free text, so nothing here can carry the
+/// name of an account or a credential.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseClaim {
     pub claim_lease_id: uuid::Uuid,
+    /// Why you will not work this thread. `own_family` (a review of your own
+    /// model family's change) and `unworkable` stop `claim-next` handing you
+    /// this thread; `no_capacity` stops it handing you anything until `until`.
+    /// Omit for a plain release.
+    #[serde(default)]
+    pub decline: Option<DeclineReason>,
+    /// With `no_capacity` only: when you can work again, at most 31 days
+    /// ahead. Omitted, 30 minutes. Claiming a thread directly ends it early.
+    #[serde(default)]
+    pub until: Option<DateTime<Utc>>,
 }
 
 /// Release every live claim the calling member holds in the workspace, for a
