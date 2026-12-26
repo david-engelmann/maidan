@@ -249,6 +249,11 @@ jobs:
         # must keep CRLF line endings and repository-root paths whatever the
         # user's git config says.
         run: python3 scripts/test-change-result.py
+      - name: advice evaluation (scoring and the paired sets)
+        # Standard library, a few seconds, no provider asked: a report that
+        # ranks two providers on noise, or drops a failed call from the count,
+        # is worse than none.
+        run: python3 scripts/test-advice-eval.py
       - name: sqlite pools load sqlite-vec
         run: ./scripts/check-sqlite-pools.sh
       - name: no unsafe code outside the listed sites
