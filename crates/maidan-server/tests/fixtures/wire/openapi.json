@@ -606,7 +606,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ApprovalGateKind",
-            "description": "Why the gate was opened. `request` is an agent's own ask. `review_round_cap`\nis the server asking a person whether a task that has been sent back\nenough times should go around again."
+            "description": "Why the gate was opened. `request` is an agent's own ask. The other two\nare the server asking a person whether a task goes back to the queue:\n`review_round_cap` when review has sent it back enough times, and\n`failed_claims` when enough claims of it in a row came to nothing."
           },
           "prompt": {
             "type": "string"
@@ -698,7 +698,8 @@
         "description": "Why an approval gate is open.",
         "enum": [
           "request",
-          "review_round_cap"
+          "review_round_cap",
+          "failed_claims"
         ],
         "type": "string"
       },

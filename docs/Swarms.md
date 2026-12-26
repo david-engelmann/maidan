@@ -765,7 +765,11 @@ the thread names nothing to review, releases it with
 one; every other seat is still handed it. A seat whose provider's quota ran
 out releases with `decline: "no_capacity"` and `until`, when the quota resets:
 the thread goes to another seat at once, and this one is offered nothing until
-then, instead of taking and dropping each thread in turn. A change's review children are
+then, instead of taking and dropping each thread in turn. A thread that no seat
+gets anywhere with stops after five claims in a row that lapsed, were let go
+with nothing to show or were declined `unworkable`: it is offered to nobody
+until a person answers the approval gate the server opens on it, and the
+operator channel hears of it once. A change's review children are
 cancelled when the change sweep settles its pull request, merged or closed
 without merging, so a review of a pull request that is gone never stands at
 the front of the queue (the queue hands out its oldest work first).

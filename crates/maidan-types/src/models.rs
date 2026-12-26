@@ -1155,9 +1155,10 @@ pub struct ApprovalGate {
     /// answer given over REST or on the console's own buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_via: Option<GateDecisionVia>,
-    /// Why the gate was opened. `request` is an agent's own ask. `review_round_cap`
-    /// is the server asking a person whether a task that has been sent back
-    /// enough times should go around again.
+    /// Why the gate was opened. `request` is an agent's own ask. The other two
+    /// are the server asking a person whether a task goes back to the queue:
+    /// `review_round_cap` when review has sent it back enough times, and
+    /// `failed_claims` when enough claims of it in a row came to nothing.
     #[serde(default)]
     pub kind: ApprovalGateKind,
 }
@@ -1172,6 +1173,8 @@ pub enum ApprovalGateKind {
     Request,
     /// Review sent the task back as many times as its cap allows.
     ReviewRoundCap,
+    /// As many claims of the task in a row as are allowed came to nothing.
+    FailedClaims,
 }
 
 impl ApprovalGateKind {
@@ -1179,6 +1182,29 @@ impl ApprovalGateKind {
         match self {
             Self::Request => "request",
             Self::ReviewRoundCap => "review_round_cap",
+            Self::FailedClaims => "failed_claims",
+        }
+    }
+
+    /// Whether the server opened the gate itself. Its `requested_by` is then
+    /// the member whose act led to it, who asked for nothing, so the rule that
+    /// nobody accepts their own request does not bind them; who may decide it
+    /// is stricter instead, and a worker may not.
+    pub fn asked_by_server(self) -> bool {
+        match self {
+            Self::Request => false,
+            Self::ReviewRoundCap | Self::FailedClaims => true,
+        }
+    }
+
+    /// What refuses a caller who may not decide a gate the server opened.
+    pub fn decider_refusal(self) -> &'static str {
+        match self {
+            Self::Request => "only a person or channel admin can decide this gate",
+            Self::ReviewRoundCap => {
+                "only a person or channel admin can decide a review-round cap gate"
+            }
+            Self::FailedClaims => "only a person or channel admin can decide a failed-claims gate",
         }
     }
 
@@ -1186,6 +1212,7 @@ impl ApprovalGateKind {
         match s {
             "request" => Some(Self::Request),
             "review_round_cap" => Some(Self::ReviewRoundCap),
+            "failed_claims" => Some(Self::FailedClaims),
             _ => None,
         }
     }

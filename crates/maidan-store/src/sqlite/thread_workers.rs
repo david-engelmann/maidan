@@ -109,8 +109,9 @@ pub(crate) async fn record_release_in_tx(
         .bind(member_id.0)
         .execute(&mut **tx)
         .await?;
-        return Ok(());
+        return super::failed_claims::clear_in_tx(tx, thread_id).await;
     }
+    super::failed_claims::count_in_tx(tx, thread_id).await?;
     // The release's transaction holds SQLite's write lock, so no other
     // release can read the same count.
     let previous: i64 = sqlx::query(
