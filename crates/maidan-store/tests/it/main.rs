@@ -107,6 +107,9 @@ mod claim_empty_release_backoff;
 #[path = "../claim_ended_thread.rs"]
 mod claim_ended_thread;
 
+#[path = "../claim_failed_limit.rs"]
+mod claim_failed_limit;
+
 #[path = "../claim_footprints.rs"]
 mod claim_footprints;
 

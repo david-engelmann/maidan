@@ -443,7 +443,7 @@ pub async fn assign(
     // `append_assignment_event` where the other paths record.
     let mut tx = pool.begin().await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, assignee_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     // A reassignment ends the claim it replaces. Charge that claim before the
     // write clears its working clock; a thread that was free charges nothing.
     charge_open_claim_in_tx(&mut tx, thread_id).await?;
@@ -476,7 +476,7 @@ pub async fn assign_with_event(
 ) -> Result<(Thread, StoredEvent), StoreError> {
     let mut tx = pool.begin().await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, assignee_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let previous = sqlx::query(
         "SELECT assignee_id FROM maidan_threads WHERE id = $1 AND tombstoned_at IS NULL",
     )
@@ -699,6 +699,7 @@ async fn end_lapsed_claim_in_tx(
     work_started_at: Option<DateTime<Utc>>,
 ) -> Result<StoredEvent, StoreError> {
     super::status::clear_departed_in_tx(tx, thread.id, holder).await?;
+    super::failed_claims::count_in_tx(tx, thread.id).await?;
     let worked = work_started_at.map(|started| (deadline - started).num_seconds().max(0));
     let charged = budget::charge_wall_in_tx(tx, thread.id, worked).await?;
     match charged.and_then(|b| b.exceeded(None).map(|reason| (b, reason))) {
@@ -773,7 +774,7 @@ pub async fn claim(
     let held_back = super::members::lock_capacity_hold_in_tx(&mut tx, member_id, true).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let row = sqlx::query(&format!(
         "UPDATE maidan_threads SET assignee_id = $1, assignment_expires_at = NULL, claim_lease_id = $3, claimed_at = $4, work_started_at = NULL, updated_at = $4
          WHERE id = $2 AND assignee_id IS NULL AND tombstoned_at IS NULL {same}
@@ -824,7 +825,7 @@ pub async fn claim_with_event(
     let held_back = super::members::lock_capacity_hold_in_tx(&mut tx, member_id, true).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let lease = ClaimLeaseId::new();
     let row = sqlx::query(&format!(
         "UPDATE maidan_threads SET assignee_id = $1, assignment_expires_at = NULL, claim_lease_id = $3, claimed_at = $4, work_started_at = NULL, updated_at = $4
@@ -1699,6 +1700,11 @@ async fn release_with_event_in_tx(
         }
         Some(decline) => {
             super::review_family::record_decline_in_tx(tx, thread_id, member_id, decline).await?;
+            // A review its author's own family may not do says nothing about
+            // the task; one nobody could work does.
+            if decline == ClaimDecline::Unworkable {
+                super::failed_claims::count_in_tx(tx, thread_id).await?;
+            }
         }
         None => {}
     }

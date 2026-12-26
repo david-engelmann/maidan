@@ -296,6 +296,9 @@ mod explicit_delivery_states_e2e;
 #[path = "../explorer_e2e.rs"]
 mod explorer_e2e;
 
+#[path = "../failed_claims_gate_e2e.rs"]
+mod failed_claims_gate_e2e;
+
 #[path = "../federation_e2e.rs"]
 mod federation_e2e;
 

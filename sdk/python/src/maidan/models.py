@@ -571,7 +571,7 @@ class ApprovalGate(Model):
     #: ``low``, ``medium`` or ``high``.
     risk: Optional[str] = None
     decided_via: Any = None
-    #: ``request`` or ``review_round_cap``.
+    #: ``request``, ``review_round_cap`` or ``failed_claims``.
     kind: Optional[str] = None
 
 

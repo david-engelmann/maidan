@@ -747,7 +747,7 @@ model! {
         /// `low`, `medium` or `high`.
         risk: Option<String>,
         decided_via: Option<Value>,
-        /// `request` or `review_round_cap`.
+        /// `request`, `review_round_cap` or `failed_claims`.
         kind: Option<String>,
     }
 }

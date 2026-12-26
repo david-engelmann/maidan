@@ -1518,6 +1518,20 @@ say) was handed the same thread back on every pass, since the queue favours
 the thread's last holder, and a seat whose every tool call was refused spent a
 full run on it each time.
 
+A task cannot fail forever. When five claims of it in a row come to nothing,
+whoever held them (the lease lapsed, the hold was an empty release, or it was
+declined `unworkable`), `claim_next` offers it to nobody, a claim or assignment
+that names it is refused with 409, and the server opens one approval gate of
+kind `failed_claims` asking a person whether to offer it again. Accepting gives
+it a full set of attempts; declining or cancelling parks it. A worker's token
+can do neither: accepting needs a person's signed-in session or
+`approval:grant`, declining one of those or `channel:admin`. A release with a
+message or a result starts the count again, and so does any change of the
+task's state, so say what stopped you before you let go: it breaks the run of
+failures, and the next worker reads it. `own_family`, `no_capacity` and
+`release_own_claims` count for nothing either way. In queue depth such a task
+is `unclaimable`.
+
 An exit you do not control (a crash, a kill, a host restart) takes the fencing
 tokens with the process, and the claims stay yours until each lease lapses. A
 claimant that restarts calls `release_own_claims {workspace_id}` once, before
