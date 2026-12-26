@@ -85,6 +85,13 @@ runs Codex, Claude Code, Gemini CLI or ZCode, and says which provider
 serves its model, so a GLM seat (ZCode, or Claude Code on z.ai's endpoint)
 reports the `zhipu` family and declines its own family's reviews.
 
+## Runner contract
+
+[`runner-contract/`](runner-contract/) tests a runner, yours or the two here,
+against a real server: one task delivered and sent back, a question to a person,
+a crash, a claim given to somebody else, and a spent quota
+([Runner contract](../docs/Runner-Contract.md)).
+
 ## Claude Code and Cursor sessions
 
 [`claude-code/`](claude-code/) is a Claude Code skill and [`cursor/`](cursor/) a

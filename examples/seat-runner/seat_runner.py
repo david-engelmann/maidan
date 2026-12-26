@@ -19,7 +19,9 @@ Each run, per seat (README.md has the detail):
    under `capped`, in the copy, told the thread and lease so it skips the
    runbook's "Claim" and "Acknowledge" sections, and told its own provider and
    family so its usage evidence and its own-family decline name the model that
-   really ran. One that makes no progress for `caps.stall_secs` is killed.
+   really ran. One that makes no progress for `caps.stall_secs` is killed, and
+   so is one whose claim is gone while the task is still to do: whoever holds
+   the task now must not work beside it.
 7. What the run left is saved in the checkout, and a run that did not finish
    leaves a checkpoint for whoever takes the task next.
 8. Release, always, and only once every process the run started is dead. A
@@ -84,6 +86,8 @@ UNFINISHED = {
     "no_capacity": "the harness's plan or quota ran out",
     "stopped": "the seat was stopped",
 }
+# A renewal's answers that say the claim is over, not that the server is busy.
+CLAIM_GONE = frozenset({403, 404, 409, 410})
 # After this many unfinished runs of one task on one machine, this seat says
 # it cannot do it and the task goes to another.
 MAX_UNFINISHED = 3
@@ -895,6 +899,7 @@ class Watch:
     def __init__(self, stall_secs: float) -> None:
         self.stall_secs = stall_secs
         self.stalled = False
+        self.lost = threading.Event()  # the claim is gone: stop the harness
         self.read, self.write = os.pipe()
         self.tail = bytearray()
         self.lock = threading.Lock()
@@ -1121,7 +1126,7 @@ class Runner:
                         tree.root_reaped()
                         break
                     tree.refresh()
-                if watch and not watch.stalled and watch.stuck(tree.cpu()):
+                if watch and (watch.lost.is_set() or not watch.stalled and watch.stuck(tree.cpu())):
                     tree.kill(self.cfg.kill_grace_secs)
                 time.sleep(0.2)
             tree.kill(self.cfg.kill_grace_secs)
@@ -1215,12 +1220,11 @@ class Runner:
             self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(copy.thread, lease_id))
         return status
 
-    def renewer(self, thread_id: str, lease_id: str, stop: threading.Event) -> threading.Thread:
+    def renewer(self, thread_id: str, lease_id: str, stop: threading.Event, watch: Watch) -> threading.Thread:
         def renew() -> None:
             # A run longer than the lease would otherwise lose its
             # claim mid-work. Wait before the first renewal so a short
-            # run is only claim, acknowledge, release. A lost lease
-            # stops quietly: the release that follows reports it.
+            # run is only claim, acknowledge, release.
             while not stop.wait(max(0.2, self.cfg.lease_secs / 3)) and not self.stop.is_set():
                 status, _, _ = self.write(
                     f"/threads/{thread_id}/claim/renew",
@@ -1228,16 +1232,24 @@ class Runner:
                     self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(thread_id, lease_id),
                 )
                 if not 200 <= status < 300:
+                    if status in CLAIM_GONE and self.still_to_do(thread_id):
+                        watch.lost.set()
                     return
 
         return threading.Thread(target=renew, daemon=True)
 
+    def still_to_do(self, thread_id: str) -> bool:
+        """Whether a task whose claim is gone is still to do. One handed over
+        for review, or closed, lost its claim to that: the harness is
+        finishing, and is left to."""
+        status, thread = self.api.call("GET", f"/threads/{thread_id}")
+        return status == 200 and isinstance(thread, dict) and thread.get("state") == "open"
+
     def run_harness(self, seat: int, repo: Repo, copy: Copy, lease_id: str, kind: str | None,
-                    earlier: str) -> tuple[str, int, Limit | None]:
+                    earlier: str, watch: Watch) -> tuple[str, int, Limit | None]:
         """Run the harness in the copy. How it ended, its exit code, and the
         limit that ended it."""
         private = private_dir(self.cfg) if needs_private_dir(self.cfg) else None
-        watch = Watch(self.cfg.stall_secs)
         try:
             cmd, extra = harness_command(self.cfg, repo, copy.work, copy.thread, lease_id, kind, private, earlier)
             code = self.run_process(
@@ -1255,6 +1267,8 @@ class Runner:
                 shutil.rmtree(private, ignore_errors=True)
         if self.stop.is_set():
             return "stopped", code, None
+        if watch.lost.is_set():
+            return "lost_claim", code, None
         outcome = "stalled" if watch.stalled else {
             0: "ran", CAPPED_TIME: "timed_out", CAPPED_MEMORY: "out_of_memory",
         }.get(code, "failed")
@@ -1338,7 +1352,8 @@ class Runner:
             if not 200 <= ack < 300:
                 outcome = "ack_failed"
             elif not self.stop.is_set():
-                renewer = self.renewer(thread_id, lease_id, stop_renew)
+                watch = Watch(self.cfg.stall_secs)
+                renewer = self.renewer(thread_id, lease_id, stop_renew, watch)
                 renewer.start()
                 try:
                     earlier = self.copies.hand_over(copy, thread_id)
@@ -1346,7 +1361,7 @@ class Runner:
                     earlier = ""  # the task can still be worked without it
                     self.log(thread=thread_id, outcome="hand_over_failed", detail=str(e))
                 ran = True
-                outcome, code, limit = self.run_harness(seat, repo, copy, lease_id, kind, earlier)
+                outcome, code, limit = self.run_harness(seat, repo, copy, lease_id, kind, earlier, watch)
         finally:
             try:
                 if ran:

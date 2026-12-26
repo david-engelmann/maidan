@@ -155,7 +155,9 @@ step exists on MCP and on REST.
 | 7. Send it to review | `transition_thread` with `start_review` | `POST /threads/{id}` with `{"action": "start_review"}` | `thread:transition` |
 | 8. Let go | `release_claim` | `POST /threads/{id}/claim/release` | `thread:transition` |
 
-The rules that matter:
+Writing the program that runs this loop? The
+[runner contract](Runner-Contract.md) lists every call it owes, and tests yours
+against a real server. The rules that matter:
 
 - **An empty claim is `null`, not an error.** It means nothing is ready for
   you: the channel is empty, the tasks are blocked or need a skill you lack,

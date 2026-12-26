@@ -141,6 +141,10 @@ Read a copy that stayed through the checkout (`git --work-tree=<copy> diff
   1200, 0 turns it off) while its processes use under 5% of one CPU is killed,
   rather than renewed until `run_secs`. A long build uses CPU, so it is not a
   stall. The outcome is `stalled`.
+- **Its claim is gone.** When a renewal is refused and the task is still to do,
+  somebody else has it: the harness is killed and the outcome is `lost_claim`.
+  After the harness has handed the task over, a refused renewal means nothing,
+  and it is left to finish.
 - **It runs out of quota.** Each harness says so in words
   ([`limits.py`](limits.py) reads them, and Claude Code's `rate_limit_event`).
   The claim is released with `decline: "no_capacity"` and `until`, the time
@@ -344,7 +348,7 @@ harness print goes to stderr. The line has `seat`, `repo` and `outcome`, plus
 `thread`, `exit` and `release` when a claim was taken, and `commits`, `files`,
 `saved`, `kept`, `checkpoint` and `until` when they apply. The outcome is one
 of `ran`, `no_work`, `host_busy`, `preflight_failed`, `copy_failed`,
-`setup_failed`, `timed_out`, `out_of_memory`, `stalled`, `no_capacity`,
+`setup_failed`, `timed_out`, `out_of_memory`, `stalled`, `lost_claim`, `no_capacity`,
 `failed`, `claim_failed`, `ack_failed`, `queue_unreachable`,
 `queue_unreadable`, `stopped` or `error`, with `detail` saying why when it is a
 failure. `queue_unreadable` is a
