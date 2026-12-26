@@ -285,6 +285,28 @@ model! {
         stalled: Option<bool>,
         /// A wait on a person, when there is one.
         human_wait: Option<Value>,
+        /// Where the work stands, as the last holder that wrote a checkpoint
+        /// left it (a single-thread read, a claim answer and the context pack).
+        checkpoint: Option<ClaimCheckpoint>,
+    }
+}
+
+model! {
+    /// Where the work on a task stands, in its last writer's own words.
+    ClaimCheckpoint {
+        done: Option<String>,
+        remaining: Option<String>,
+        next_step: Option<String>,
+        /// The branch the work so far is pushed to.
+        branch: Option<String>,
+        /// The last commit pushed, as a full SHA.
+        head_sha: Option<String>,
+        written_by: String,
+        written_at: String,
+        /// Whether the claim it was written under holds the task now.
+        current_claim: bool,
+        /// How far to trust it: nothing has checked these words.
+        provenance: String,
     }
 }
 
@@ -614,6 +636,8 @@ model! {
         parent_grounding: Option<ParentGrounding>,
         as_of: Option<i64>,
         next_message_cursor: Option<String>,
+        /// What the last holder that wrote a checkpoint left for the next one.
+        checkpoint: Option<ClaimCheckpoint>,
     }
 }
 

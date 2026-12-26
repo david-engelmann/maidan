@@ -267,6 +267,25 @@ export interface Thread {
   stalled?: boolean;
   /** A wait on a person, when there is one. */
   human_wait?: unknown;
+  /** Where the work stands, as the last holder that wrote a checkpoint left it (a single-thread read, a claim answer and the context pack). */
+  checkpoint?: ClaimCheckpoint | null;
+}
+
+/** Where the work on a task stands, in its last writer's own words. */
+export interface ClaimCheckpoint {
+  done?: string | null;
+  remaining?: string | null;
+  next_step?: string | null;
+  /** The branch the work so far is pushed to. */
+  branch?: string | null;
+  /** The last commit pushed, as a full SHA. */
+  head_sha?: string | null;
+  written_by: MemberId;
+  written_at: string;
+  /** Whether the claim it was written under holds the task now. */
+  current_claim: boolean;
+  /** How far to trust it: nothing has checked these words. */
+  provenance: string;
 }
 
 /** A task's attributes: what kind of work it is and who it is routed to. */
@@ -593,6 +612,8 @@ export interface ThreadContext {
   parent_grounding?: ParentGrounding | null;
   as_of?: number | null;
   next_message_cursor?: string | null;
+  /** What the last holder that wrote a checkpoint left for the next one. */
+  checkpoint?: ClaimCheckpoint | null;
 }
 
 /** A row of GET /workspaces/{id}/events. `payload` is the event, shaped by `kind`. */

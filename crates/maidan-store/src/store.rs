@@ -3378,8 +3378,8 @@ pub trait AssignmentStore: Send + Sync {
     /// none, requested on account of whoever held it last. Returns each gate's
     /// `ApprovalRequested`, appended in the same transaction. A claim fails
     /// when its lease lapses on an open thread, when a plain release finds no
-    /// message of the holder's and no result from the hold, or when it is
-    /// declined as `unworkable`; a release that finds either, any change of
+    /// message, checkpoint or result of the holder's from the hold, or when it
+    /// is declined as `unworkable`; a release that finds one, any change of
     /// the thread's state, and an answer to the gate start the count again.
     /// `claim_next` stops offering the thread at the limit, before the gate
     /// opens, and a claim or assignment by name is refused. Any answer forgets
@@ -3471,6 +3471,29 @@ pub trait AssignmentStore: Send + Sync {
         lease_id: ClaimLeaseId,
     ) -> Result<Thread, StoreError>;
 
+    /// Replace the thread's checkpoint (Next 53): the claim holder's note of
+    /// where the work stands, for whoever holds the task next. Fenced as
+    /// [`Self::acknowledge_claim`] is, so a holder whose claim ended cannot
+    /// overwrite its successor's. No event: it moves no state, and it counts as
+    /// the holder's progress, as its own message does. `NotFound` if the thread
+    /// does not exist; [`StoreError::ClaimLost`] if the caller does not hold it
+    /// under a live `lease_id`.
+    async fn write_claim_checkpoint(
+        &self,
+        thread_id: ThreadId,
+        member_id: MemberId,
+        lease_id: ClaimLeaseId,
+        checkpoint: maidan_types::NewClaimCheckpoint,
+    ) -> Result<maidan_types::ClaimCheckpoint, StoreError>;
+
+    /// The thread's checkpoint, whoever wrote it; `None` when nobody did. It
+    /// outlives the claim it was written under. Not an error for a missing
+    /// thread, as [`Self::get_thread_attributes`] is not.
+    async fn get_claim_checkpoint(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError>;
+
     /// Release a claim (graceful handoff): the current holder returns the
     /// thread to the queue immediately (e.g. a clean shutdown) rather than
     /// letting the lease lapse. Fenced by `(member_id, lease_id)` under a live
@@ -3478,13 +3501,13 @@ pub trait AssignmentStore: Send + Sync {
     /// exist; [`StoreError::ClaimLost`] if the caller isn't the holder, the
     /// token is stale, or the lease expired. A status the holder declared on
     /// the thread is dropped with the claim; one another member declared
-    /// stays. A hold in which the member posted no message of its own and
-    /// stored no result is an empty release: `claim_next` then skips the
+    /// stays. A hold in which the member posted no message of its own, left no
+    /// checkpoint and stored no result is an empty release: `claim_next` then skips the
     /// thread for this member until a backoff that doubles with each empty
     /// release in a row runs out (`claim_next::backed_off`). Usage reported
     /// under the lease takes one step off, so the first such release in a row
     /// holds nothing (`claim_next::release_hold_secs`); a release that showed
-    /// a message or a result ends it.
+    /// a message, a checkpoint or a result ends it.
     async fn release_claim(
         &self,
         thread_id: ThreadId,

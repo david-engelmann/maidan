@@ -1452,6 +1452,7 @@ pub async fn report_stalled_claims(
             work_started_at: candidate.get("work_started_at"),
             holder_posted_at: candidate.get("holder_posted_at"),
             holder_declared_at: candidate.get("holder_declared_at"),
+            holder_checkpoint_at: candidate.get("holder_checkpoint_at"),
             holder_status: candidate.get("holder_status"),
         };
         if !seen.is_due(reason, cutoff) {
@@ -2155,6 +2156,7 @@ fn row_to_board_thread(row: &sqlx::postgres::PgRow) -> Result<Thread, StoreError
         &mut thread,
         row.get("holder_posted_at"),
         row.get("holder_declared_at"),
+        row.get("holder_checkpoint_at"),
     );
     Ok(thread)
 }
@@ -2194,6 +2196,7 @@ pub(super) fn row_to_thread(row: &sqlx::postgres::PgRow) -> Result<Thread, Store
         last_progress_at: None,
         stalled: false,
         human_wait: None,
+        checkpoint: None,
         notices: Vec::new(),
         plan_state: None,
         withheld: None,

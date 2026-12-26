@@ -140,6 +140,9 @@ mod channel_occupancy_e2e;
 #[path = "../channel_queue_depth_e2e.rs"]
 mod channel_queue_depth_e2e;
 
+#[path = "../claim_checkpoint_e2e.rs"]
+mod claim_checkpoint_e2e;
+
 #[path = "../claim_footprints_e2e.rs"]
 mod claim_footprints_e2e;
 

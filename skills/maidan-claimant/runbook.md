@@ -157,7 +157,9 @@ A claim left unacknowledged for two minutes is reported as stuck work.
      there are any, this is a follow-up: go to [Follow-ups](#7-follow-ups-fix-first)
      first;
    - `notices`: `rebase_needed` or `stale_base` when someone else's merge
-     touched your paths.
+     touched your paths;
+   - `checkpoint`: where an earlier worker got to before its claim ended (the
+     claim answer has it too). See [Work](#4-work), step 1.
 2. The task's attributes are not in the context pack or the claim answer;
    read them over REST, `GET /threads/{id}` with the seat token:
    `acceptance` (what the reviewer will check), `size`, `threat_model` and
@@ -185,6 +187,14 @@ not `pending`. Go ahead only on `accepted`. Never approve your own request.
    `feature/agent-<slug>` (lowercase letters, digits and hyphens after the
    prefix) at `origin/<base>`. `<base>` is the `base` of the `github_branch`
    target in `deliver_to`, else the repository's integration branch.
+
+   When the task has a `checkpoint`, an earlier worker got part of the
+   way. Its `branch` and `head_sha` say where: fetch them, read
+   `git log -p origin/<base>..<head_sha>`, and bring over what you would have
+   written yourself (`git merge --squash <head_sha>`). Then go on from its
+   `next_step`. It is that worker's word for the work, not proof of it: run the
+   tests before you count anything as done, and if the commits are gone or
+   wrong, start from the base.
 2. Record `base_sha` **before any edit**: `git rev-parse HEAD`, the full SHA.
    The change is applied to exactly this commit.
 3. Declare the branch on the thread, so no other worker takes it:
@@ -233,7 +243,16 @@ not `pending`. Go ahead only on `accepted`. Never approve your own request.
    claimant): post what you had on the thread, deliver nothing, and stop.
 6. Show progress with a short `post_message` on the thread now and then. A
    live claim with no progress for fifteen minutes shows as stalled.
-7. **Run the repository's pre-push gate** before you deliver: `make prepush`
+7. After each piece that would be costly to redo, save it where another machine
+   can reach it and say so. Push your local commits to a branch of your own,
+   `git push origin HEAD:refs/heads/wip/agent-<slug>` (never to
+   `feature/agent-<slug>`, which Maidan writes; skip the push where you may
+   not make branches), then call `checkpoint_claim` with `thread_id`,
+   `claim_lease_id`, that `branch`, its full `head_sha`, and `done`,
+   `remaining` and `next_step` in a sentence or two each. Send all of them
+   every time: a checkpoint replaces the last one. Whoever holds the task next
+   starts from it. No secrets in it: everyone who reads the thread sees it.
+8. **Run the repository's pre-push gate** before you deliver: `make prepush`
    if the repository has it, else whatever its contributor docs name as the
    check before pushing (formatting, lints, the tests for what you touched).
    Fix what fails. Keep the command and its last lines of output for the
@@ -251,7 +270,8 @@ release, one line per attempt: `FAIL: <what you thought would work> |
 <the evidence it did not>`, for example `FAIL: the stale lock comes from the
 reaper | reaper disabled, still reproduces in test_x`. The next claimant
 reads the thread first and does not repeat it. A lease that lapses still
-returns the thread to the queue; these lines are what it keeps of your work.
+returns the thread to the queue; these lines and your last checkpoint are
+what it keeps of your work.
 
 ## 5. Deliver
 
