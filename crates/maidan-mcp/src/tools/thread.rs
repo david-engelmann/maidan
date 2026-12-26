@@ -1652,7 +1652,9 @@ struct ReleaseClaimArgs {
     thread_id: uuid::Uuid,
     claim_lease_id: uuid::Uuid,
     #[serde(default)]
-    decline: Option<maidan_types::ClaimDecline>,
+    decline: Option<maidan_types::DeclineReason>,
+    #[serde(default)]
+    until: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Release a claim (graceful handoff): the current holder returns the thread to
@@ -1660,14 +1662,17 @@ struct ReleaseClaimArgs {
 /// to lapse. A stale or expired lease is refused with
 /// [`crate::error::CLAIM_LOST_CODE`], as `renew_claim` is. Thread access is
 /// enforced pre-dispatch. Emits `ThreadAssignmentChanged`. A `decline` also
-/// tells `claim_next` not to hand this thread back to this member; it is part
-/// of the fenced release, so only the holder records one, for itself.
+/// tells `claim_next` not to hand this thread back to this member, or, for
+/// `no_capacity`, to hand it nothing until `until`; it is part of the fenced
+/// release, so only the holder records one, for itself.
 pub(super) async fn release_claim(
     server: &crate::server::McpServer,
     auth: &AuthContext,
     args: &Value,
 ) -> Result<Value, McpError> {
     let a: ReleaseClaimArgs = crate::tools::parse_args(args)?;
+    let decline = maidan_types::ClaimDecline::requested(a.decline, a.until, chrono::Utc::now())
+        .map_err(McpError::InvalidParams)?;
     let member = auth.member_id();
     // Atomic: release + ThreadAssignmentChanged in one tx.
     let (thread, stored) = server
@@ -1676,7 +1681,7 @@ pub(super) async fn release_claim(
             ThreadId(a.thread_id),
             member,
             ClaimLeaseId(a.claim_lease_id),
-            a.decline,
+            decline,
         )
         .await?;
     server.publish_stored(&stored).await;

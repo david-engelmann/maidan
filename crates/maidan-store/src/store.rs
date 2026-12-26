@@ -3481,7 +3481,10 @@ pub trait AssignmentStore: Send + Sync {
     ///
     /// With a `decline`, the holder also says it will not work this thread,
     /// and `claim_next` stops handing it to this member (other members are
-    /// unaffected). The decline is written in the release's transaction, so
+    /// unaffected). A `NoCapacity` decline is about the member and not the
+    /// thread: `claim_next` offers the member nothing at all until the time it
+    /// named, or for [`maidan_types::NO_CAPACITY_DEFAULT_SECS`], and a direct
+    /// claim it wins ends that. The decline is written in the release's transaction, so
     /// only the holder of the live lease can record one. An `own_family`
     /// decline needs a review that names its author's family; on any other
     /// thread it is refused with `Conflict` and nothing is released. The

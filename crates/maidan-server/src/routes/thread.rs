@@ -2072,7 +2072,8 @@ pub async fn acknowledge_claim(
 /// the queue immediately by presenting its fencing token, instead of waiting
 /// for the lease to lapse. `409 claim-lost` if the caller isn't the holder,
 /// the token is stale or the lease expired, as `renew_claim` answers; `404`
-/// only when the thread does not exist. Emits `ThreadAssignmentChanged`.
+/// only when the thread does not exist. Emits `ThreadAssignmentChanged`. A
+/// `decline` is part of the fenced release, as over MCP.
 pub async fn release_claim(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -2082,13 +2083,15 @@ pub async fn release_claim(
     cap(&auth, THREAD_TRANSITION)?;
     let thread_id = ThreadId(id);
     maidan_auth::ensure_thread_access(state.store.as_ref(), &auth, thread_id).await?;
+    let decline = ClaimDecline::requested(body.decline, body.until, chrono::Utc::now())
+        .map_err(ApiError::BadRequest)?;
     let (thread, stored) = state
         .store
         .release_claim_with_event(
             thread_id,
             auth.member_id(),
             ClaimLeaseId(body.claim_lease_id),
-            None,
+            decline,
         )
         .await?;
     super::publish_stored(&state, stored).await;
