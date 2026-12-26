@@ -85,6 +85,7 @@ mod retention_policy;
 mod review_family;
 mod review_packets;
 mod reviews;
+mod run_records;
 mod scim_audited;
 mod scim_groups;
 mod scim_users;

@@ -3423,6 +3423,22 @@ macro_rules! store_delegations {
                     .await
             }
 
+            async fn workspace_run_records(
+                &self,
+                workspace_id: WorkspaceId,
+            ) -> Result<maidan_types::WorkspaceRunRecords, StoreError> {
+                run_records::setting(self.pool(), workspace_id).await
+            }
+
+            async fn set_workspace_run_records(
+                &self,
+                workspace_id: WorkspaceId,
+                setting: maidan_types::WorkspaceRunRecords,
+                audit: NewAuditEvent,
+            ) -> Result<(), StoreError> {
+                run_records::set(self.pool(), workspace_id, setting, audit).await
+            }
+
             async fn workspace_unique_thread_attributes(
                 &self,
                 workspace_id: WorkspaceId,
@@ -3846,6 +3862,31 @@ macro_rules! store_delegations {
                 thread_id: ThreadId,
             ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError> {
                 claim_checkpoints::get(self.read_pool(), thread_id).await
+            }
+
+            async fn keep_run_record(
+                &self,
+                thread_id: ThreadId,
+                member_id: MemberId,
+                lease_id: ClaimLeaseId,
+                transcript: NewArtifact,
+            ) -> Result<maidan_types::RunRecord, StoreError> {
+                run_records::keep(
+                    self.pool(),
+                    &self.claim_grace,
+                    thread_id,
+                    member_id,
+                    lease_id,
+                    transcript,
+                )
+                .await
+            }
+
+            async fn list_thread_runs(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<maidan_types::ThreadRun>, StoreError> {
+                run_records::list(self.read_pool(), thread_id).await
             }
 
             async fn take_untraced_claims(

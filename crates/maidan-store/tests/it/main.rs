@@ -524,6 +524,9 @@ mod revoke_cascade;
 #[path = "../room_lsn.rs"]
 mod room_lsn;
 
+#[path = "../run_records.rs"]
+mod run_records;
+
 #[path = "../schema_parity.rs"]
 mod schema_parity;
 

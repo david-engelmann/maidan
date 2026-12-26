@@ -1039,6 +1039,18 @@
   },
   {
     "method": "GET",
+    "path": "/workspaces/{id}/run-records",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "PUT",
+    "path": "/workspaces/{id}/run-records",
+    "capability": "token:admin",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
     "path": "/workspaces/{id}/unique-thread-attributes",
     "capability": "workspace:read",
     "surface": "http"
@@ -1839,6 +1851,18 @@
     "method": "POST",
     "path": "/threads/{id}/claim/checkpoint",
     "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/threads/{id}/claim/run-record",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/threads/{id}/runs",
+    "capability": "workspace:read",
     "surface": "http"
   },
   {

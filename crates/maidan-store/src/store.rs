@@ -3101,6 +3101,18 @@ pub trait AssignmentStore: Send + Sync {
         setting: maidan_types::ReviewChildren,
         audit: NewAuditEvent,
     ) -> Result<(), StoreError>;
+    /// Whether the workspace keeps run records ([`Self::keep_run_record`]).
+    async fn workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<maidan_types::WorkspaceRunRecords, StoreError>;
+    /// Turn run records on or off, audited in the same transaction.
+    async fn set_workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+        setting: maidan_types::WorkspaceRunRecords,
+        audit: NewAuditEvent,
+    ) -> Result<(), StoreError>;
     /// The task attributes the workspace keeps unique among its open
     /// threads: a thread write that would give a second open thread the same
     /// value of one is refused with [`StoreError::AttributeHeld`].
@@ -3518,6 +3530,27 @@ pub trait AssignmentStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError>;
+
+    /// Keep a transcript of what the holder did under `lease_id` (Next 63).
+    /// Its bytes are in the artifact store already; this writes the artifact's
+    /// row, the workspace's ref and the record together. Fenced as
+    /// [`Self::acknowledge_claim`] is. `Conflict` when the workspace has run
+    /// records off, or the claim has another transcript; the same one again
+    /// answers as the first did.
+    async fn keep_run_record(
+        &self,
+        thread_id: ThreadId,
+        member_id: MemberId,
+        lease_id: ClaimLeaseId,
+        transcript: NewArtifact,
+    ) -> Result<maidan_types::RunRecord, StoreError>;
+
+    /// The thread's claims, the live one included, newest first, each with the
+    /// transcript it left. Not an error for a missing thread.
+    async fn list_thread_runs(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::ThreadRun>, StoreError>;
 
     /// Take up to `limit` claims that ended at or after `ended_since` and whose
     /// trace span nobody has sent yet, oldest first, marking each one sent.

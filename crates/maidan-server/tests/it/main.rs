@@ -713,6 +713,9 @@ mod room_lsn_scope_e2e;
 #[path = "../run_lineage_e2e.rs"]
 mod run_lineage_e2e;
 
+#[path = "../run_record_e2e.rs"]
+mod run_record_e2e;
+
 #[path = "../scheduler_e2e.rs"]
 mod scheduler_e2e;
 

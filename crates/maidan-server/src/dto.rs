@@ -286,6 +286,17 @@ pub struct AcknowledgeClaim {
     pub claim_lease_id: uuid::Uuid,
 }
 
+/// Keep a transcript of what the agent did under the claim the caller holds.
+/// Remove secrets before sending it: the server refuses only the token it came
+/// with.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeepRunRecord {
+    pub claim_lease_id: uuid::Uuid,
+    /// UTF-8 text, at most 1 MiB. Cut the middle out of a longer one.
+    pub transcript: String,
+}
+
 /// Leave a note of where the work stands for whoever holds the task next. The
 /// current holder presents its fencing token. Send the whole checkpoint each
 /// time: it replaces the last one, and a field left out is empty.

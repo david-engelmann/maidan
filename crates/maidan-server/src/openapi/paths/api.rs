@@ -3256,6 +3256,55 @@ pub fn get_workspace_review_children() {}
     ))]
 pub fn set_workspace_review_children() {}
 
+/// Whether the workspace keeps run records
+#[utoipa::path(get, path = "/workspaces/{id}/run-records", tag = "workspaces",
+    params(("id" = Uuid, Path, description = "Workspace id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = WorkspaceRunRecords),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn get_workspace_run_records() {}
+
+/// Turn run records on or off: whether a runner keeps a transcript of each claim
+#[utoipa::path(put, path = "/workspaces/{id}/run-records", tag = "workspaces",
+    params(("id" = Uuid, Path, description = "Workspace id")),
+    request_body = WorkspaceRunRecords,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = WorkspaceRunRecords),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn set_workspace_run_records() {}
+
+/// Keep a transcript of the claim the caller holds
+#[utoipa::path(post, path = "/threads/{id}/claim/run-record", tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    request_body = KeepRunRecord,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 201, body = RunRecord),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    ))]
+pub fn keep_run_record() {}
+
+/// Every claim of the thread, newest first, with the transcript each left
+#[utoipa::path(get, path = "/threads/{id}/runs", tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = [ThreadRun]),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn list_thread_runs() {}
+
 /// The task attribute key sets no two open threads in the workspace may share values for
 #[utoipa::path(get, path = "/workspaces/{id}/unique-thread-attributes", tag = "workspaces",
     params(("id" = Uuid, Path, description = "Workspace id")),

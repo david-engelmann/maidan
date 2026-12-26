@@ -316,6 +316,10 @@ pub fn router(state: AppState) -> Router {
                 .merge(put(routes::set_workspace_review_children)),
         )
         .route(
+            "/workspaces/{id}/run-records",
+            get(routes::get_workspace_run_records).merge(put(routes::set_workspace_run_records)),
+        )
+        .route(
             "/workspaces/{id}/unique-thread-attributes",
             get(routes::get_workspace_unique_thread_attributes)
                 .merge(put(routes::set_workspace_unique_thread_attributes)),
@@ -835,6 +839,11 @@ pub fn router(state: AppState) -> Router {
             "/threads/{id}/claim/checkpoint",
             post(routes::checkpoint_claim),
         )
+        .route(
+            "/threads/{id}/claim/run-record",
+            post(routes::keep_run_record),
+        )
+        .route("/threads/{id}/runs", get(routes::list_thread_runs))
         .route("/threads/{id}/claim/release", post(routes::release_claim))
         .route(
             "/threads/{id}/close-abandoned",
