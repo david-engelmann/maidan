@@ -35,6 +35,7 @@ claims are released.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -519,7 +520,7 @@ class Maidan:
         return status, answer
 
     def send(self, method: str, path: str, body: object | None = None,
-             key: str | None = None) -> tuple[int, object, str | None]:
+             key: str | None = None, trace: str | None = None) -> tuple[int, object, str | None]:
         """`(status, body, Retry-After)`. An answer cut short or not JSON
         counts as no answer: whether the server acted is unknown."""
         data = None if body is None else json.dumps(body).encode()
@@ -532,6 +533,8 @@ class Maidan:
             req.add_header("Content-Type", "application/json")
         if key is not None:
             req.add_header("Idempotency-Key", key)
+        if trace is not None:
+            req.add_header("traceparent", trace)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 text = res.read().decode()
@@ -553,6 +556,18 @@ class Maidan:
         # escaped this, so the run and its release ended in a traceback.
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             return UNREACHABLE, f"{type(e).__name__}: {e}", None
+
+
+def claim_trace(thread_id: str, lease_id: str) -> str | None:
+    """The `traceparent` of this claim's span in Maidan's trace of the task:
+    the trace id is the thread's id, and the span id is the start of the
+    SHA-256 of the lease id's bytes. Maidan sends that span when the claim
+    ends, so what the run traces hangs under it. None if either is no UUID."""
+    try:
+        thread, lease = uuid.UUID(thread_id), uuid.UUID(lease_id)
+    except ValueError:
+        return None
+    return f"00-{thread.hex}-{hashlib.sha256(lease.bytes).hexdigest()[:16]}-01"
 
 
 def retry_wait(attempt: int, backoff: float, retry_after: str | None) -> float:
@@ -639,16 +654,27 @@ def harness_command(cfg: Config, repo: Repo, work: Path, thread_id: str, lease_i
                     private: Path | None = None, earlier: str = "") -> tuple[list[str], dict[str, str]]:
     """The harness's argv and the variables it needs on top of `Runner.env`.
     The seat token is never in either: each harness reads it from
-    `token_env` in its own environment."""
-    prompt = run_prompt(cfg, repo, thread_id, lease_id, kind, earlier)
+    `token_env` in its own environment. `TRACEPARENT` is the claim's span, for
+    a harness that traces itself; one that does not ignores it."""
+    trace = claim_trace(thread_id, lease_id)
+    cmd, env = _harness_command(cfg, repo, work, run_prompt(cfg, repo, thread_id, lease_id, kind, earlier),
+                                private, {"traceparent": trace} if trace else {})
+    return cmd, {**({"TRACEPARENT": trace} if trace else {}), **env}
+
+
+def _harness_command(cfg: Config, repo: Repo, work: Path, prompt: str, private: Path | None,
+                     headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """`headers` go with every call the harness makes to Maidan's MCP server,
+    where the runner writes that server's config (not for Codex, whose own
+    config names it)."""
     if cfg.harness == "claude":
-        return claude_command(cfg, repo, prompt), {}
+        return claude_command(cfg, repo, prompt, headers), {}
     if cfg.harness in ("gemini", "zcode"):
         if private is None:
             raise ValueError(f"the {cfg.harness} harness needs a private directory for its config")
         if cfg.harness == "zcode":
-            return zcode_command(cfg, work, prompt, private)
-        return gemini_command(cfg, repo, prompt, private)
+            return zcode_command(cfg, work, prompt, private, headers)
+        return gemini_command(cfg, repo, prompt, private, headers)
     cmd = [
         *cfg.harness_bin, "exec",
         "-m", cfg.model,
@@ -662,7 +688,7 @@ def harness_command(cfg: Config, repo: Repo, work: Path, thread_id: str, lease_i
     return cmd + [prompt], {}
 
 
-def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
+def claude_command(cfg: Config, repo: Repo, prompt: str, headers: dict[str, str]) -> list[str]:
     """`claude -p`, with Maidan as the only MCP server, given inline so no
     file holds it. Its `headersHelper` prints the Authorization header from
     `token_env` when Claude Code connects. Bash runs in Claude Code's sandbox
@@ -672,7 +698,8 @@ def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
     `stream-json` prints an event at a time: plain text prints nothing until
     the end, which looks like a stall, and does not say when a limit resets."""
     helper = " ".join(shlex.quote(part) for part in (sys.executable, "-c", HEADERS_HELPER, cfg.token_env))
-    mcp = {"mcpServers": {"maidan": {"type": "http", "url": cfg.mcp_url, "headersHelper": helper}}}
+    mcp = {"mcpServers": {"maidan": {"type": "http", "url": cfg.mcp_url, "headers": headers,
+                                     "headersHelper": helper}}}
     settings = {"sandbox": {
         "enabled": True,
         "failIfUnavailable": True,
@@ -698,7 +725,8 @@ def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
     return cmd
 
 
-def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple[list[str], dict[str, str]]:
+def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path,
+                   headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     """`gemini -p` in its sandbox (on macOS, Seatbelt: writes to the run's copy
     and each `--include-directories`), every tool approved, Maidan the only
     MCP server. Gemini takes MCP servers only from a settings file, so the
@@ -707,7 +735,7 @@ def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple
     expands `${VAR}` in settings values."""
     settings = {"mcpServers": {"maidan": {
         "httpUrl": cfg.mcp_url,
-        "headers": {"Authorization": "Bearer ${" + cfg.token_env + "}"},
+        "headers": {**headers, "Authorization": "Bearer ${" + cfg.token_env + "}"},
         "timeout": 330_000,
         "trust": True,
     }}}
@@ -726,7 +754,8 @@ def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple
     return cmd, {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path), "GEMINI_CLI_TRUST_WORKSPACE": "true"}
 
 
-def zcode_command(cfg: Config, work: Path, prompt: str, private: Path) -> tuple[list[str], dict[str, str]]:
+def zcode_command(cfg: Config, work: Path, prompt: str, private: Path,
+                  headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     """`zcode --prompt` in guarded mode. ZCode has no flag for the model or
     the config: the model and its key go in a personal provider file
     (`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`), and MCP servers only in
@@ -762,7 +791,7 @@ def zcode_command(cfg: Config, work: Path, prompt: str, private: Path) -> tuple[
         "mcp": {"servers": {"maidan": {
             "type": "http",
             "url": cfg.mcp_url,
-            "headers": {"Authorization": f"Bearer {cfg.token}"},
+            "headers": {**headers, "Authorization": f"Bearer {cfg.token}"},
             "timeoutMs": 330_000,
             "enabled": True,
         }}},
@@ -1118,7 +1147,8 @@ class Runner:
         return self.run_all(seat, repo.setup, copy.work,
                             {**self.env(with_token=False), "SEAT_CHECKOUT": str(repo.checkout)})
 
-    def write(self, path: str, body: object, attempts: int, backoff: float) -> tuple[int, object, int]:
+    def write(self, path: str, body: object, attempts: int, backoff: float,
+              trace: str | None = None) -> tuple[int, object, int]:
         """POST with one Idempotency-Key across up to `attempts` tries,
         retrying no answer, 408, 429, 5xx and a key still in flight.
         Returns `(status, body, tries)`. The key is what makes a retry safe:
@@ -1126,7 +1156,7 @@ class Runner:
         key = str(uuid.uuid4())
         status, answer = UNREACHABLE, None
         for attempt in range(attempts):
-            status, answer, retry_after = self.api.send("POST", path, body, key=key)
+            status, answer, retry_after = self.api.send("POST", path, body, key=key, trace=trace)
             if not worth_retrying(status, answer):
                 return status, answer, attempt + 1
             if attempt + 1 < attempts:
@@ -1140,7 +1170,8 @@ class Runner:
         released, or the lease lapsed) is final."""
         status, _, _ = self.write(f"/threads/{thread_id}/claim/release",
                                   {"claim_lease_id": lease_id, **(decline or {})},
-                                  self.cfg.release_attempts, self.cfg.release_backoff_secs)
+                                  self.cfg.release_attempts, self.cfg.release_backoff_secs,
+                                  claim_trace(thread_id, lease_id))
         return status
 
     def leave_checkpoint(self, repo: Repo, copy: Copy, left: Left, lease_id: str, why: str, secs: float) -> object:
@@ -1181,7 +1212,7 @@ class Runner:
         status, _, _ = self.write(
             f"/threads/{copy.thread}/claim/checkpoint",
             {"claim_lease_id": lease_id, **{k: str(v)[:1000] for k, v in note.items()}},
-            self.cfg.claim_attempts, self.cfg.claim_backoff_secs)
+            self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(copy.thread, lease_id))
         return status
 
     def renewer(self, thread_id: str, lease_id: str, stop: threading.Event) -> threading.Thread:
@@ -1194,7 +1225,7 @@ class Runner:
                 status, _, _ = self.write(
                     f"/threads/{thread_id}/claim/renew",
                     {"claim_lease_id": lease_id, "lease_secs": self.cfg.lease_secs},
-                    self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
+                    self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(thread_id, lease_id),
                 )
                 if not 200 <= status < 300:
                     return
@@ -1302,7 +1333,8 @@ class Runner:
         renewer: threading.Thread | None = None
         try:
             ack, _, _ = self.write(f"/threads/{thread_id}/claim/acknowledge", {"claim_lease_id": lease_id},
-                                   self.cfg.claim_attempts, self.cfg.claim_backoff_secs)
+                                   self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
+                                   claim_trace(thread_id, lease_id))
             if not 200 <= ack < 300:
                 outcome = "ack_failed"
             elif not self.stop.is_set():

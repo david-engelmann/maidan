@@ -39,7 +39,7 @@ if os.environ.get("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"):
              "runtime": describe(os.path.join(os.environ["HOME"], ".zcode", "cli", "config.json"))}
 seen = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ZAI_API_KEY",
         "GEMINI_CLI_TRUST_WORKSPACE", "HOME", "ZCODE_DATA_BASE_DIR", "CARGO_HOME", "RUSTUP_HOME",
-        "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME")
+        "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "TRACEPARENT")
 with open(os.environ["FAKE_HARNESS_LOG"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid(), "cwd": os.getcwd(),
                         "token": os.environ.get("MAIDAN_TOKEN"),

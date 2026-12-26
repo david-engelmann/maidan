@@ -28,6 +28,7 @@ mod dm;
 mod egress_outbox;
 mod egress_targets;
 mod email_digest;
+mod ended_claims;
 mod erase_workspace;
 pub mod events;
 mod evidence;

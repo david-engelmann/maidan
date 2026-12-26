@@ -10049,7 +10049,7 @@
         "type": "object"
       },
       "SeatCost": {
-        "description": "One seat's spend in a window, read from the usage ledger. A seat is the\nmember that reported the usage (the claim holder), so the id never needs\nto be a metric label. `threads` counts distinct threads, which is what a\ntrace backend joins to the `maidan.thread` spans carrying the same\n`member_id`.",
+        "description": "One seat's spend in a window, read from the usage ledger. A seat is the\nmember that reported the usage (the claim holder), so the id never needs\nto be a metric label. `threads` counts distinct threads, which is what a\ntrace backend joins to the `maidan.claim` spans carrying the same\n`maidan.member_id`.",
         "properties": {
           "first_accepted_at": {
             "format": "date-time",

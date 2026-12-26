@@ -3839,6 +3839,14 @@ macro_rules! store_delegations {
                 claim_checkpoints::get(self.read_pool(), thread_id).await
             }
 
+            async fn take_untraced_claims(
+                &self,
+                ended_since: chrono::DateTime<chrono::Utc>,
+                limit: i64,
+            ) -> Result<Vec<maidan_types::EndedClaim>, StoreError> {
+                ended_claims::take_untraced(self.pool(), ended_since, limit).await
+            }
+
             async fn release_claim(
                 &self,
                 thread_id: ThreadId,

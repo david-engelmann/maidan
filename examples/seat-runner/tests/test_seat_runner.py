@@ -25,6 +25,8 @@ from workcopy import alive  # noqa: E402
 THREAD = "11111111-1111-1111-1111-111111111111"
 LEASE = "22222222-2222-2222-2222-222222222222"
 WS = "33333333-3333-3333-3333-333333333333"
+# The claim's span in the task's trace: the thread's id, then a digest of the lease.
+TRACE = "00-11111111111111111111111111111111-3dc30fbac8417f76-01"
 
 
 class FakeMaidan:
@@ -44,6 +46,8 @@ class FakeMaidan:
         self.on_release = lambda: None
         self.checkpoint: dict | None = None
         self.calls: list[tuple[str, str, object]] = []
+        # The `traceparent` each path was last called with.
+        self.traces: dict[str, str | None] = {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -54,6 +58,7 @@ class FakeMaidan:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n)) if n else None
                 fake.calls.append((method, self.path, body))
+                fake.traces[self.path] = self.headers.get("traceparent")
                 status = 200
                 if self.path.endswith("/claim/release"):
                     fake.on_release()
@@ -701,6 +706,26 @@ writable_roots = {values['writable_roots']}
         left = [p for p in self.state.rglob("*") if p != self.state / "copies"]
         self.assertEqual(left, [], "the run's private directory and its copy are gone")
 
+    def test_a_claims_span_id_is_the_one_the_server_gives_it(self):
+        # The same vector as `thread_trace.rs` in maidan-observability.
+        self.assertEqual(
+            seat_runner.claim_trace("01990000-0000-7000-8000-000000000001", "01990000-0000-7000-8000-000000000002"),
+            "00-01990000000070008000000000000001-4fc8061b7b36bcec-01")
+        self.assertIsNone(seat_runner.claim_trace("t", LEASE))
+
+    def test_what_a_run_does_is_traced_under_its_claim(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        os.environ["FAKE_HARNESS_SECS"] = "1"
+        runner, _ = self.runner(maidan, lease_secs=1)
+        self.assertEqual(runner.run_once(0, runner.cfg.repos[0]), "ran")
+        (run,) = self.harness_runs()
+        self.assertEqual(run["env"]["TRACEPARENT"], TRACE)
+        claim = f"/threads/{THREAD}/claim"
+        self.assertEqual({p: t for p, t in maidan.traces.items() if p.startswith(claim)},
+                         {f"{claim}/{step}": TRACE for step in ("acknowledge", "renew", "release")})
+        self.assertIsNone(maidan.traces[f"/workspaces/{WS}/threads/claim-next"], "no claim to be under yet")
+
     def test_codex_runs_in_its_copy_and_may_commit_there(self):
         run = self.run_harness("codex")
         prompt = run["argv"][-1]
@@ -736,7 +761,7 @@ writable_roots = {values['writable_roots']}
         self.assertEqual(argv[-2:], ["--add-dir", str(self.tmp / "build-slots")])
         server = json.loads(value("--mcp-config"))["mcpServers"]["maidan"]
         self.assertEqual((server["type"], server["url"]), ("http", run["maidan_url"] + "/mcp/streamable"))
-        self.assertNotIn("headers", server)
+        self.assertEqual(server["headers"], {"traceparent": TRACE})
         # The helper, run the way Claude Code runs it (a shell, this seat's
         # environment), prints the header from the variable.
         helper = subprocess.run(["sh", "-c", server["headersHelper"]], capture_output=True, text=True,
@@ -765,7 +790,7 @@ writable_roots = {values['writable_roots']}
         self.assertEqual((settings["mode"], settings["dir_mode"]), (0o600, 0o700))
         server = json.loads(settings["text"])["mcpServers"]["maidan"]
         self.assertEqual(server["httpUrl"], run["maidan_url"] + "/mcp/streamable")
-        self.assertEqual(server["headers"], {"Authorization": "Bearer ${MAIDAN_TOKEN}"})
+        self.assertEqual(server["headers"], {"Authorization": "Bearer ${MAIDAN_TOKEN}", "traceparent": TRACE})
         self.assertTrue(server["trust"])
         self.assertEqual(run["env"]["GEMINI_CLI_TRUST_WORKSPACE"], "true")
         self.assertEqual(run["token"], "seat-token", "Gemini expands ${MAIDAN_TOKEN} from its environment")
@@ -892,7 +917,7 @@ writable_roots = {values['writable_roots']}
         server = runtime["mcp"]["servers"]["maidan"]
         self.assertTrue(runtime["features"]["mcp"])
         self.assertEqual((server["type"], server["url"]), ("http", maidan.url + "/mcp/streamable"))
-        self.assertEqual(server["headers"], {"Authorization": "Bearer seat-token"},
+        self.assertEqual(server["headers"], {"Authorization": "Bearer seat-token", "traceparent": TRACE},
                          "ZCode expands no variables, so the 0600 file holds it for the run")
         env = run["env"]
         self.assertEqual(Path(env["HOME"]), Path(files["runtime"]["path"]).parents[2])

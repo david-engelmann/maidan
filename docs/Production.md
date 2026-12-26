@@ -885,6 +885,34 @@ request logs one `info` line on `maidan_mcp::request` (method, tool, argument
 names but never values, member, latency, outcome); add
 `maidan_mcp::request=warn` to `MAIDAN_LOG` to drop it.
 
+Each thread is one trace, and its trace id is the thread's id with the hyphens
+left out. In it:
+
+- `maidan.claim` is one claim, as long as it really was: from when it was
+  taken to when it ended, with an `acknowledged` event where work began.
+  `outcome` says how it ended: `released`, `lapsed` (it ends when the lease ran
+  out, not when anyone noticed), `taken` (given to somebody else) or `closed`.
+  It is sent within about 15 seconds of the end. A claim that ended while
+  nothing exported traces is sent if that was in the last 24 hours.
+- `maidan.thread` spans are marks with no length. `stage` names each one, such
+  as `claim`, `result` or `review`.
+- An HTTP or MCP request that names the thread carries its id, but is in the
+  caller's trace unless the caller joined this one.
+
+Spans name the thread, workspace and member as `maidan.thread_id`,
+`maidan.workspace_id` and `maidan.member_id`. None carries a title, a message or
+a lease id.
+
+**Joining the trace.** Send this `traceparent` with a harness's own spans, and
+with its calls to Maidan, and they appear under the claim they ran in:
+
+```text
+00-<thread id, no hyphens>-<first 16 hex digits of the SHA-256 of the lease id's 16 bytes>-01
+```
+
+The [seat runner](https://github.com/david-engelmann/maidan/tree/main/examples/seat-runner)
+does this, and sets `TRACEPARENT` for the harness it starts.
+
 ### Live updates
 
 Subscribers use `GET /ws/subscribe` or `GET /mcp/stream` (SSE); the client

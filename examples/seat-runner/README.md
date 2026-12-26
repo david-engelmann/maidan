@@ -259,6 +259,16 @@ or the single-file build (`pnpm --filter @zcode/cli sea --target
 darwin-arm64`) as `bin`. Z.ai publishes no package: the `zcode-cli` on npm
 is not theirs.
 
+## Traces
+
+If your Maidan exports traces, each task is one trace, and a claim is one span
+in it, as long as the claim was. The runner puts the run under that span: it
+sends `traceparent` with its own calls for the claim, sets `TRACEPARENT` in the
+harness's environment, and adds the header to the harness's Maidan server where
+the runner writes that config (not for Codex). Claude Code reads `TRACEPARENT`
+in `-p` runs when its own tracing is on; set that up under `[harness] env`, and
+send it to the same collector. A harness that does not read it ignores it.
+
 ## Providers and families
 
 A seat says who serves its model, `harness.provider`, and Maidan reads a

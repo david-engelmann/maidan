@@ -221,6 +221,9 @@ mod egress_targets;
 #[path = "../email_digest.rs"]
 mod email_digest;
 
+#[path = "../ended_claims.rs"]
+mod ended_claims;
+
 #[path = "../ending_early_cleanup.rs"]
 mod ending_early_cleanup;
 
