@@ -5991,6 +5991,19 @@
         ],
         "type": "object"
       },
+      "LinkSlackAccount": {
+        "additionalProperties": false,
+        "description": "Body for `PUT /members/:id/slack-account`: the member ID from the person's\nSlack profile.",
+        "properties": {
+          "slack_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slack_user_id"
+        ],
+        "type": "object"
+      },
       "LinkSlackChannel": {
         "additionalProperties": false,
         "description": "Link a Slack channel to a Maidan thread. The link's channel and workspace\nare derived from the thread; relayed messages are attributed to the\nauthenticated member.",
@@ -11330,6 +11343,32 @@
           }
         ],
         "description": "The tasks of one size."
+      },
+      "SlackAccount": {
+        "description": "A member's Slack account, asked for or confirmed.",
+        "properties": {
+          "confirmed_at": {
+            "description": "When the Slack account's holder confirmed. Absent until then, and no\nquestion is sent there before.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requested_at": {
+            "description": "When the member asked, and the confirmation was sent.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "slack_user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slack_user_id",
+          "requested_at"
+        ],
+        "type": "object"
       },
       "SlackChannelLink": {
         "description": "A Slack projector channel link: a Slack channel projects into the\n`thread_id` in `channel_id`/`workspace_id`, with inbound Slack messages\nposted as `member_id`. One Maidan thread per Slack channel.",
@@ -22051,6 +22090,232 @@
         "summary": "Remove a skill from a member",
         "tags": [
           "skills"
+        ]
+      }
+    },
+    "/members/{id}/slack-account": {
+      "delete": {
+        "operationId": "unlink_slack_account",
+        "parameters": [
+          {
+            "description": "Member id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Unlink it",
+        "tags": [
+          "members"
+        ]
+      },
+      "get": {
+        "operationId": "get_slack_account",
+        "parameters": [
+          {
+            "description": "Member id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackAccount"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The Slack account a member answers questions from",
+        "tags": [
+          "members"
+        ]
+      },
+      "put": {
+        "description": "Slack sends that account a button, and nothing is linked before it is\npressed. Only a person links one, for themselves. `409` when the workspace\nhas not connected Slack, when Slack refused the message, or within a minute\nof the last request.",
+        "operationId": "link_slack_account",
+        "parameters": [
+          {
+            "description": "Member id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkSlackAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackAccount"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Ask to answer questions from a Slack account",
+        "tags": [
+          "members"
         ]
       }
     },

@@ -201,6 +201,7 @@ export type LegalHoldId = string;
 export type LiftedSuspension = { lifted: boolean; };
 export type LinearClaimComments = { enabled: boolean; };
 export type LinkGithubIssue = { issue_number: number; repo: string; thread_id: string; };
+export type LinkSlackAccount = { slack_user_id: string; };
 export type LinkSlackChannel = { slack_channel_id: string; thread_id: string; };
 export type LivenessOk = { status: string; };
 export type LogSnapshot = { $type: string; as_of_lsn: number; floor?: null | EventLink; floor_lsn: number; from_genesis: boolean; graph?: Record<string, unknown>; graph_hash: string; head?: null | EventLink; workspace_id: WorkspaceId; };
@@ -403,6 +404,7 @@ export type ShareTicket = { channel_id: ChannelId; created_at: string; created_b
 export type ShareTicketId = string;
 export type ShareTicketResponse = { artifact_shas: string[]; ticket: ShareTicket; };
 export type SizeRollup = SliceNumbers & { size?: null | TaskSize; };
+export type SlackAccount = { confirmed_at?: string | null; requested_at: string; slack_user_id: string; };
 export type SlackChannelLink = { channel_id: ChannelId; created_at: string; disabled_at?: string | null; member_id: MemberId; slack_channel_id: string; thread_id: ThreadId; workspace_id: WorkspaceId; };
 export type SlashCommandId = string;
 export type SlashCommandResponse = { created_at: string; description?: string | null; enabled: boolean; handler_kind: SlashHandlerKind; handler_target: string; id: SlashCommandId; name: string; revoked_at?: string | null; workspace_id: WorkspaceId; };
@@ -537,6 +539,7 @@ export type ApiRoute =
   | "DELETE /members/{id}/member-follows/{followed_id}"
   | "DELETE /members/{id}/push-subscriptions/{sub_id}"
   | "DELETE /members/{id}/skills/{skill}"
+  | "DELETE /members/{id}/slack-account"
   | "DELETE /members/{id}/thread-follows/{tid}"
   | "DELETE /messages/{id}"
   | "DELETE /messages/{id}/purge"
@@ -640,6 +643,7 @@ export type ApiRoute =
   | "GET /members/{id}/occupancy"
   | "GET /members/{id}/push-subscriptions"
   | "GET /members/{id}/skills"
+  | "GET /members/{id}/slack-account"
   | "GET /members/{id}/thread-follows"
   | "GET /members/{id}/usage-rollup"
   | "GET /members/{id}/waiting"
@@ -946,6 +950,7 @@ export type ApiRoute =
   | "PUT /members/{id}/delivery-mode"
   | "PUT /members/{id}/email"
   | "PUT /members/{id}/notification-prefs"
+  | "PUT /members/{id}/slack-account"
   | "PUT /operator/workspaces/{id}/suspension"
   | "PUT /task-schedules/{id}"
   | "PUT /threads/{id}/artifacts/{sha256}"

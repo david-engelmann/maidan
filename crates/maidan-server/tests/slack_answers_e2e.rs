@@ -265,11 +265,13 @@ impl World {
 
     /// A task of the person's, on which the agent asks.
     async fn asks(&self, private: bool, draft: Value) -> (ThreadId, ThreadQuestion) {
+        // Two open tasks that ask for the same thing are one.
+        let name = format!("migrate-{}", uuid::Uuid::now_v7().simple());
         let channel = self
             .store
             .create_channel(NewChannel {
                 workspace_id: self.home,
-                name: format!("queue-{}", uuid::Uuid::now_v7().simple()),
+                name: name.clone(),
                 topic: None,
                 private,
             })
@@ -287,7 +289,7 @@ impl World {
             .create_thread(NewThread {
                 channel_id: channel,
                 parent_thread_id: None,
-                title: Some("migrate".into()),
+                title: Some(name),
                 description: None,
                 created_by: None,
             })
@@ -296,6 +298,10 @@ impl World {
             .id;
         self.store
             .set_thread_owner(thread, Some(self.person.member_id))
+            .await
+            .unwrap();
+        self.store
+            .claim_thread(thread, self.agent.member_id)
             .await
             .unwrap();
         let ask: QuestionAsk = serde_json::from_value(json!({
@@ -505,10 +511,15 @@ async fn a_question_is_read_again_before_it_is_sent() {
 
     // One that would send something out is answered in the console.
     let draft = json!({ "to": "ops@example.com", "text": "We move tonight." });
-    w.asks(false, draft).await;
+    let (thread, asked) = w.asks(false, draft).await;
     egress_worker::sweep_once(&w.state).await;
     let labels: Vec<String> = w.slack.buttons().into_iter().map(|(l, _)| l).collect();
     assert_eq!(labels, ["Open in Maidan"]);
+    // Nor by whoever can sign a press for a button that was never there.
+    let made_up = format!("answer:{}:{}:0", thread.0, asked.id.0);
+    assert_eq!(w.press("home", ADA, &made_up, "m").await, StatusCode::OK);
+    assert!(w.slack.became("m").await.starts_with("Not recorded"));
+    assert!(w.question(thread).await.answer.is_none());
 
     // Answered in the console, or the account unlinked, while it was queued.
     let sent = w.slack.sent();

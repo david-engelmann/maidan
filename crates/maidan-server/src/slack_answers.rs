@@ -80,9 +80,10 @@ pub async fn link_slack_account(
         .request_slack_account(member.workspace_id, member.id, asked)
         .await?;
     let text = format!(
-        "{} wants to answer questions in the Maidan workspace {} from this Slack account. What \
-         you answer here will be recorded as theirs. If this is not you, do nothing.",
+        "{} (@{}) wants to answer questions in the Maidan workspace {} from this Slack account. \
+         What you answer here will be recorded as theirs. If this is not you, do nothing.",
         shown_name(&member),
+        member.handle,
         workspace.name,
     );
     let blocks = json!([
@@ -600,6 +601,15 @@ async fn answer(
         return Ok(Some((
             workspace_id,
             "Not recorded: you can no longer read this task.".into(),
+        )));
+    }
+    // Its message had no button for this. A press that names one anyway was
+    // not made there, and nothing is sent out on it.
+    let question = open_question(state, thread_id, question_id).await?;
+    if question.is_some_and(|q| q.ask.draft.is_some()) {
+        return Ok(Some((
+            workspace_id,
+            format!("Not recorded: read what this would send first.{instead}"),
         )));
     }
     let attribution = Attribution {
