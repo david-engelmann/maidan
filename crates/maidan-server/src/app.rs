@@ -1764,10 +1764,7 @@ pub fn router(state: AppState) -> Router {
             "/ui/api/threads/{tid}/evidence",
             get(routes::get_evidence_timeline),
         )
-        .route(
-            "/ui/api/threads/{tid}/runs",
-            get(routes::list_thread_runs),
-        )
+        .route("/ui/api/threads/{tid}/runs", get(routes::list_thread_runs))
         // The approval card's decider after a reload, and who linked each
         // artifact: the bearer tree's reads, behind the same thread check.
         .route("/ui/api/threads/{tid}/reviews", get(routes::list_reviews))
