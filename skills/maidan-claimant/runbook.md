@@ -407,6 +407,7 @@ it needs), and carry on with step 6.
    budget is spent: stop.
 2. `transition_thread` with `action: "start_review"`. Only `open` threads are
    handed out, so this is what keeps the task from coming back to the queue.
+   Skip it when you release with a `decline`, which means it to come back.
    Never `close` it: a reviewer does.
 3. `release_claim` with `thread_id` and `claim_lease_id`. Always, on every
    exit you control, including a failed run. A review you will not do because

@@ -348,9 +348,30 @@ async fn the_last_lapse_is_not_taken_over(store: &dyn Store, pool: &Pool) {
     assert!(next(store, &r, r.b).await.is_none(), "there is no sixth");
     let counted = depth(store, &r).await;
     assert_eq!((counted.ready, counted.unclaimable), (0, 1));
+    cannot_be_named(store, &r, thread).await;
     assert!(ask(store).await.is_empty(), "the claim has not ended yet");
     assert_eq!(reap(store).await.len(), 1);
     assert_eq!(the_gate(store, &r).await.requested_by, r.a);
+}
+
+/// A change of state forgets the failures, but the person who was asked still
+/// has to answer before anyone takes the task.
+async fn a_change_of_state_answers_no_gate(store: &dyn Store, pool: &Pool) {
+    let r = room(store, "asked").await;
+    let thread = task(store, &r, "moved").await;
+    die(store, &r, thread, 5).await;
+    let gate = the_gate(store, &r).await;
+    for step in [ThreadAction::StartReview, ThreadAction::RequestChanges] {
+        store
+            .transition_thread_with_event(thread, r.a, step)
+            .await
+            .expect("moved");
+    }
+    assert_eq!(pool.failed(thread).await, 0);
+    assert!(next(store, &r, r.a).await.is_none());
+    cannot_be_named(store, &r, thread).await;
+    answer(store, &gate, r.person, ApprovalGateState::Accepted).await;
+    take(store, thread, r.a).await;
 }
 
 /// A release with something to show, and any change of the task's state, start
@@ -433,6 +454,7 @@ async fn run_suite(store: &dyn Store, pool: &Pool) {
     an_accepted_task_gets_a_full_set_of_attempts(store, pool).await;
     a_declined_task_stays_off_the_queue(store).await;
     the_last_lapse_is_not_taken_over(store, pool).await;
+    a_change_of_state_answers_no_gate(store, pool).await;
     progress_starts_the_count_again(store, pool).await;
     letting_go_for_the_members_own_sake_counts_nothing(store, pool).await;
     a_parked_task_is_not_asked_about(store).await;
