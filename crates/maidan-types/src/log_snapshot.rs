@@ -416,6 +416,7 @@ mod tests {
             message_edits: g.message_edits.clone(),
             pins: g.pins.clone(),
             references: g.references.clone(),
+            land_gate_advice: Vec::new(),
         };
         let g2 = SnapshotGraph::from(export.clone());
         assert_eq!(g2.hash().unwrap(), h1);

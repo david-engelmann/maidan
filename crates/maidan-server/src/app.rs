@@ -316,6 +316,10 @@ pub fn router(state: AppState) -> Router {
                 .merge(put(routes::set_workspace_review_children)),
         )
         .route(
+            "/workspaces/{id}/run-records",
+            get(routes::get_workspace_run_records).merge(put(routes::set_workspace_run_records)),
+        )
+        .route(
             "/workspaces/{id}/unique-thread-attributes",
             get(routes::get_workspace_unique_thread_attributes)
                 .merge(put(routes::set_workspace_unique_thread_attributes)),
@@ -831,6 +835,15 @@ pub fn router(state: AppState) -> Router {
             "/threads/{id}/claim/acknowledge",
             post(routes::acknowledge_claim),
         )
+        .route(
+            "/threads/{id}/claim/checkpoint",
+            post(routes::checkpoint_claim),
+        )
+        .route(
+            "/threads/{id}/claim/run-record",
+            post(routes::keep_run_record),
+        )
+        .route("/threads/{id}/runs", get(routes::list_thread_runs))
         .route("/threads/{id}/claim/release", post(routes::release_claim))
         .route(
             "/threads/{id}/close-abandoned",
@@ -884,6 +897,10 @@ pub fn router(state: AppState) -> Router {
             put(routes::set_thread_block)
                 .merge(get(routes::get_thread_block))
                 .merge(delete(routes::clear_thread_block)),
+        )
+        .route(
+            "/threads/{id}/question/answer",
+            post(routes::answer_thread_question),
         )
         .route(
             "/threads/{id}/status",
@@ -1150,7 +1167,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/threads/{id}/land-gate/advice",
-            post(routes::advise_land_gate),
+            post(routes::advise_land_gate).merge(get(routes::list_land_gate_advice)),
+        )
+        .route(
+            "/workspaces/{id}/land-gate/advice",
+            get(routes::list_workspace_land_gate_advice),
         )
         .route(
             "/workspaces/{id}/land-gate/advisor",
@@ -1743,6 +1764,7 @@ pub fn router(state: AppState) -> Router {
             "/ui/api/threads/{tid}/evidence",
             get(routes::get_evidence_timeline),
         )
+        .route("/ui/api/threads/{tid}/runs", get(routes::list_thread_runs))
         // The approval card's decider after a reload, and who linked each
         // artifact: the bearer tree's reads, behind the same thread check.
         .route("/ui/api/threads/{tid}/reviews", get(routes::list_reviews))

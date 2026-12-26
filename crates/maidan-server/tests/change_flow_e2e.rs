@@ -698,23 +698,80 @@ fn pull_snapshot(fake: &Fake, body: &Value) -> Value {
         })
         .into_iter()
         .collect();
-    if fake.denied_checks.contains(&number) {
-        let mut answer = pull_answer(
-            fake,
-            p,
-            number,
-            &head,
-            state,
-            vec![json!({"commit": {"oid": head, "statusCheckRollup": null}})],
-        );
-        answer["errors"] = json!([{
+    let denied = fake.denied_checks.contains(&number);
+    let commits = if denied {
+        vec![json!({"commit": {"oid": head, "statusCheckRollup": null}})]
+    } else {
+        commits
+    };
+    let mut answer = pull_answer(fake, p, number, &head, state, commits);
+    let mut errors = Vec::new();
+    if denied {
+        errors.push(json!({
             "type": "FORBIDDEN",
             "path": ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"],
             "message": "Resource not accessible by personal access token",
-        }]);
-        return answer;
+        }));
     }
-    pull_answer(fake, p, number, &head, state, commits)
+    let base = fake.refs.get(&p.base).cloned().unwrap_or_default();
+    for (at, commit) in [
+        ("/baseRef/target", &base),
+        ("/commits/nodes/0/commit", &head),
+    ] {
+        add_workflow_trees(fake, &mut answer, at, commit, &mut errors);
+    }
+    if !errors.is_empty() {
+        answer["errors"] = json!(errors);
+    }
+    answer
+}
+
+/// What GitHub answers for `.github/workflows` and `.github/actions` at
+/// `commit`: the directory's tree, or null beside a `NOT_FOUND` error naming
+/// the path when the commit has none.
+fn add_workflow_trees(
+    fake: &Fake,
+    answer: &mut Value,
+    at: &str,
+    commit: &str,
+    errors: &mut Vec<Value>,
+) {
+    let pull = &mut answer["data"]["repository"]["pullRequest"];
+    let Some(side) = pull.pointer_mut(at) else {
+        return;
+    };
+    for (name, dir) in [
+        ("workflows", ".github/workflows/"),
+        ("actions", ".github/actions/"),
+    ] {
+        let files: Vec<String> = fake
+            .commits
+            .get(commit)
+            .and_then(|c| fake.trees.get(&c.tree))
+            .into_iter()
+            .flatten()
+            .filter(|(path, _)| path.starts_with(dir))
+            .map(|(path, (_, blob))| {
+                format!("{path}={}", String::from_utf8_lossy(&fake.blobs[blob]))
+            })
+            .collect();
+        if files.is_empty() {
+            side[name] = Value::Null;
+            let mut path = vec![json!("repository"), json!("pullRequest")];
+            path.extend(at.split('/').skip(1).map(|part| {
+                part.parse::<u64>()
+                    .map_or_else(|_| json!(part), |index| json!(index))
+            }));
+            path.push(json!(name));
+            errors.push(json!({
+                "type": "NOT_FOUND",
+                "path": path,
+                "message": format!("Could not resolve file for path '{dir}'."),
+            }));
+        } else {
+            side[name] = json!({ "oid": files.join(",") });
+        }
+    }
 }
 
 /// The snapshot answer for one pull request, with the given head commits.
@@ -749,7 +806,7 @@ fn pull_answer(
                 "author": {"login": author},
             }]},
         })).collect::<Vec<_>>()},
-        "baseRef": {"branchProtectionRule": fake.required_checks.as_ref().map(|checks| json!({"requiredStatusCheckContexts": checks}))},
+        "baseRef": {"target": {}, "branchProtectionRule": fake.required_checks.as_ref().map(|checks| json!({"requiredStatusCheckContexts": checks}))},
         "mergeQueueEntry": fake.queued.contains(&number).then(|| json!({"state": "QUEUED"})),
         "timelineItems": {"nodes": fake.dequeued.get(&number).map(|reason| json!({"__typename": "RemovedFromMergeQueueEvent", "reason": reason})).into_iter().collect::<Vec<_>>()},
     }}}})
@@ -6281,6 +6338,144 @@ async fn a_refused_checks_read_at_a_new_head_dismisses_the_old_heads_approval() 
     );
     let view = thread_view(&h, &token, thread.0).await;
     assert_eq!(view["ci"][0]["status"], "unreadable", "{view}");
+}
+
+/// The checks on a delivered commit, as Maidan reads them, reach the review:
+/// a reviewer asked before they ended is handed what they said, and they count
+/// as checked by someone else only when a job that succeeded ran under the
+/// base branch's own workflows.
+#[tokio::test]
+async fn the_checks_on_a_delivered_commit_are_put_in_front_of_its_reviewer() {
+    let h = harness().await;
+    h.allow(h.a.workspace_id, EgressSurface::Github, REPO).await;
+    let workflow = ".github/workflows/ci.yml";
+    {
+        let mut f = h.fake.lock().unwrap();
+        let old = f.refs["dev"].clone();
+        let base = f.commit_files(
+            &[("README.md", "hello"), (workflow, "run: test")],
+            vec![old],
+        );
+        f.refs.insert("dev".into(), base);
+    }
+    let token = write_token(&h, h.a.workspace_id, h.a.member_id).await;
+    let path = |rest: &str| format!("/threads/{}/{rest}", h.a.thread_id.0);
+    // The agent's pull request, on a commit holding `files`.
+    let push = |number: i64, files: &[(&str, &str)]| {
+        let branch = format!("feature/change-{number}");
+        if !h
+            .fake
+            .lock()
+            .unwrap()
+            .pulls
+            .iter()
+            .any(|p| p.number == number)
+        {
+            open_someone_elses_pull(&h, number, &branch);
+        }
+        let mut f = h.fake.lock().unwrap();
+        let parent = f.refs[&branch].clone();
+        let sha = f.commit_files(files, vec![parent]);
+        f.refs.insert(branch, sha.clone());
+        sha
+    };
+    let checked = |number: i64, checks: Vec<Value>| {
+        h.fake.lock().unwrap().checks.insert(number, checks);
+    };
+    let packet = || async { get_json(&h, &token, &path("review-packet")).await.1 };
+
+    let first = push(70, &[("README.md", "changed"), (workflow, "run: test")]);
+    checked(70, vec![check_run("unit tests", None, Some(701))]);
+    h.store
+        .register_change_pull(h.a.workspace_id, h.a.thread_id, REPO, 70, None)
+        .await
+        .unwrap();
+    change_sweep::sweep_once(&h.state).await;
+    h.store
+        .transition_thread(
+            h.a.thread_id,
+            h.a.member_id,
+            maidan_fsm::ThreadAction::StartReview,
+        )
+        .await
+        .unwrap();
+    let handed = packet().await;
+    assert_eq!(
+        handed["manifest"]["ci"],
+        json!([{"repo": REPO, "pull_number": 70, "head_sha": first, "status": "pending"}]),
+        "{handed}"
+    );
+
+    // They pass, under the base branch's workflows.
+    checked(
+        70,
+        vec![check_run("unit tests", Some("SUCCESS"), Some(701))],
+    );
+    change_sweep::sweep_once(&h.state).await;
+    let shown = packet().await;
+    assert_eq!(shown["after_checks"], true, "{shown}");
+    assert_ne!(shown["evidence_root"], handed["evidence_root"]);
+    assert_eq!(
+        shown["manifest"]["ci"],
+        json!([{"repo": REPO, "pull_number": 70, "head_sha": first, "status": "success"}]),
+    );
+    let tier = |packet: &Value| {
+        packet["manifest"]["attestations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["kind"] == "ci")
+            .map(|a| a["tier"].clone())
+    };
+    assert_eq!(tier(&shown), Some(json!("verified")), "{shown}");
+    change_sweep::sweep_once(&h.state).await;
+    assert_eq!(packet().await["id"], shown["id"], "said once");
+
+    // The same green checks on a commit that edits the workflow, on one whose
+    // only success is a posted status, and on one whose only job was skipped.
+    let edited = [("README.md", "changed"), (workflow, "run: true")];
+    let kept = [("README.md", "again"), (workflow, "run: test")];
+    let posted = json!({"__typename": "StatusContext", "context": "ci/unit", "state": "SUCCESS"});
+    for (files, check, why) in [
+        (
+            &edited,
+            check_run("unit tests", Some("SUCCESS"), Some(702)),
+            "workflows_differ",
+        ),
+        (&kept, posted, "no_actions_job"),
+        (
+            &kept,
+            check_run("unit tests", Some("SKIPPED"), Some(703)),
+            "no_actions_job",
+        ),
+    ] {
+        let head = push(70, files);
+        checked(70, vec![check]);
+        change_sweep::sweep_once(&h.state).await;
+        let doubted = packet().await;
+        let ci = &doubted["manifest"]["ci"][0];
+        assert_eq!(
+            (&ci["head_sha"], &ci["status"], &ci["unproven"]),
+            (&json!(head), &json!("success"), &json!(why)),
+            "{doubted}"
+        );
+        assert_eq!(tier(&doubted), Some(json!("self_reported")), "{doubted}");
+    }
+
+    let head = push(70, &kept);
+    checked(
+        70,
+        vec![check_run("unit tests", Some("FAILURE"), Some(704))],
+    );
+    change_sweep::sweep_once(&h.state).await;
+    let failed = packet().await;
+    assert_eq!(
+        failed["manifest"]["ci"],
+        json!([{"repo": REPO, "pull_number": 70, "head_sha": head, "status": "failure",
+                "failing_jobs": ["unit tests"]}]),
+        "{failed}"
+    );
+    assert_eq!(tier(&failed), None, "a failure attests to nothing");
 }
 
 // ------------------------------------------------- CI read on GitHub's events

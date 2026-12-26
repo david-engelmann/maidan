@@ -35,6 +35,13 @@
 //! `MAIDAN_CLAIM_LAPSE_WARN_SECS` (60 s; `0` turns it off), the pre-warning
 //! before this reaper takes the claim back.
 //!
+//! A task whose claims keep failing stops here too. Five in a row
+//! ([`maidan_types::MAX_FAILED_CLAIMS`]) that lapsed, were released with
+//! nothing to show, or were declined as unworkable, and `claim_next` offers it
+//! to nobody; the same tick opens one approval gate for a person and posts one
+//! operator alert. Without the limit a task that kills its worker went round
+//! the queue forever, one run at a time.
+//!
 //! For `MAIDAN_CLAIM_REAPER_BOOT_GRACE_SECS` (600 s; `0` turns it off) after
 //! the server starts, no lease counts as lapsed ([`maidan_store::claim_grace`]):
 //! a restart outlasts a short lease, and its holders missed their heartbeats
@@ -234,6 +241,65 @@ pub async fn report_unacknowledged_once(state: &AppState, ack_timeout: Duration)
     reported
 }
 
+/// Ask a person about every task whose claims came to nothing too many times
+/// in a row, up to [`MAX_PER_TICK`]: publish the `ApprovalRequested` of each
+/// gate the store opened, and post one operator alert for the batch, so an
+/// outage that fails every task at once is one message. Returns how many were
+/// asked about. The store opens one gate per run of failures, whichever
+/// replica gets there, so each task is alerted on once too.
+pub async fn ask_about_failed_claims_once(state: &AppState) -> usize {
+    let mut asked = 0;
+    while asked < MAX_PER_TICK {
+        let events = match state.store.open_failed_claim_gates(BATCH).await {
+            Ok(events) => events,
+            Err(err) => {
+                tracing::warn!(error = %err, "claim_reaper.failed_claims_failed");
+                break;
+            }
+        };
+        let batch = events.len();
+        if let Some((key, text)) = failed_claims_alert(&events) {
+            crate::ops_alert::alert(&key, &text).await;
+        }
+        for stored in events {
+            crate::routes::publish_stored(state, stored).await;
+        }
+        asked += batch;
+        counter!("maidan_tasks_failed_claims_total").increment(batch as u64);
+        if batch < BATCH as usize {
+            break;
+        }
+    }
+    asked
+}
+
+/// Tasks an operator alert names before it only counts the rest.
+const ALERT_TASKS: usize = 10;
+
+/// The operator alert for the tasks held in one batch: its key, which no other
+/// batch shares, and its text. Ids only: the operator channel is not the
+/// workspace's, so a task's title stays out of it.
+fn failed_claims_alert(events: &[maidan_types::StoredEvent]) -> Option<(String, String)> {
+    let tasks: Vec<String> = events
+        .iter()
+        .filter_map(|e| Some(format!("{} in workspace {}", e.thread_id?, e.workspace_id?)))
+        .collect();
+    let key = format!("failed_claims:{}", events.first()?.id);
+    let named = tasks[..tasks.len().min(ALERT_TASKS)].join(", ");
+    let more = match tasks.len().saturating_sub(ALERT_TASKS) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Some((
+        key,
+        format!(
+            "Held after {} claims in a row came to nothing: {named}{more}. Each is offered again \
+             when a person accepts its approval gate.",
+            maidan_types::MAX_FAILED_CLAIMS
+        ),
+    ))
+}
+
 /// Report every live claim due a `ClaimStalled`, up to [`MAX_PER_TICK`] per
 /// reason, and publish each. `stall_threshold` drives `no_progress` and
 /// `lapse_warn` drives `lease_lapsing`; `None` skips that reason. Returns how
@@ -304,6 +370,7 @@ pub async fn run(state: AppState, cfg: ClaimReaperConfig) {
     loop {
         crate::ops_alert::guarded_tick("claim_reaper", async {
             sweep_once(&state).await;
+            ask_about_failed_claims_once(&state).await;
             if let Some(ack_timeout) = cfg.ack_timeout {
                 report_unacknowledged_once(&state, ack_timeout).await;
             }
@@ -322,6 +389,38 @@ pub async fn run(state: AppState, cfg: ClaimReaperConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asked(id: i64) -> maidan_types::StoredEvent {
+        maidan_types::StoredEvent {
+            id,
+            lsn: id,
+            kind: maidan_types::EventKind::ApprovalRequested,
+            workspace_id: Some(maidan_types::WorkspaceId::new()),
+            channel_id: None,
+            thread_id: Some(maidan_types::ThreadId::new()),
+            payload: serde_json::json!({ "title": "a task's own words" }),
+            occurred_at: chrono::Utc::now(),
+            prev_hash: String::new(),
+            content_hash: String::new(),
+            content_key: None,
+            trace: None,
+        }
+    }
+
+    #[test]
+    fn the_alert_names_ids_and_counts_what_it_does_not_name() {
+        assert_eq!(failed_claims_alert(&[]), None);
+        let events: Vec<_> = (1..=12).map(asked).collect();
+        let (key, text) = failed_claims_alert(&events).expect("an alert");
+        for (n, event) in events.iter().enumerate() {
+            let named = text.contains(&event.thread_id.unwrap_or_default().to_string());
+            assert_eq!(named, n < ALERT_TASKS, "task {n}: {text}");
+        }
+        assert!(text.contains("and 2 more"), "{text}");
+        assert!(!text.contains("own words"), "{text}");
+        let (next, _) = failed_claims_alert(&events[1..]).expect("an alert");
+        assert_ne!(key, next, "the repeat window never swallows a later batch");
+    }
 
     #[test]
     fn the_reaper_is_on_by_default_and_zero_turns_it_off() {

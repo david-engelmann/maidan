@@ -2717,6 +2717,25 @@ pub trait LandGateStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Vec<LandGateVerdict>, StoreError>;
+    /// Keep one answer a decision model gave about a thread's hand-off
+    /// (Next 56), as asked by the current request's principal, and return its
+    /// id. Nothing about the gate changes.
+    async fn record_land_gate_advice(&self, new: NewLandGateAdvice) -> Result<i64, StoreError>;
+    /// Every answer kept about a thread, oldest first, each with what became
+    /// of the hand-off it was given for.
+    async fn list_land_gate_advice(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<LandGateAdviceRecord>, StoreError>;
+    /// A page of the answers kept in a workspace on the threads `readable_by`
+    /// may read, oldest first: at most `limit`, past the id `after`.
+    async fn page_land_gate_advice(
+        &self,
+        workspace_id: WorkspaceId,
+        readable_by: MemberId,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<LandGateAdviceRecord>, StoreError>;
 }
 
 #[async_trait]
@@ -3082,6 +3101,18 @@ pub trait AssignmentStore: Send + Sync {
         setting: maidan_types::ReviewChildren,
         audit: NewAuditEvent,
     ) -> Result<(), StoreError>;
+    /// Whether the workspace keeps run records ([`Self::keep_run_record`]).
+    async fn workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<maidan_types::WorkspaceRunRecords, StoreError>;
+    /// Turn run records on or off, audited in the same transaction.
+    async fn set_workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+        setting: maidan_types::WorkspaceRunRecords,
+        audit: NewAuditEvent,
+    ) -> Result<(), StoreError>;
     /// The task attributes the workspace keeps unique among its open
     /// threads: a thread write that would give a second open thread the same
     /// value of one is refused with [`StoreError::AttributeHeld`].
@@ -3313,6 +3344,12 @@ pub trait AssignmentStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Vec<maidan_types::PullCi>, StoreError>;
+    /// The checks on each open pull request a thread delivers, as last read,
+    /// in the form a review packet pins them. One it only watches is left out.
+    async fn list_delivered_ci(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::CiEvidence>, StoreError>;
     /// The slots in a workspace: each with a capacity, and each in use, with
     /// how many live claims hold it.
     async fn list_slots(
@@ -3371,6 +3408,22 @@ pub trait AssignmentStore: Send + Sync {
         now: chrono::DateTime<chrono::Utc>,
         limit: i64,
     ) -> Result<Vec<StoredEvent>, StoreError>;
+
+    /// Ask a person about up to `limit` tasks whose claims came to nothing
+    /// [`maidan_types::MAX_FAILED_CLAIMS`] times in a row: one pending gate of
+    /// kind [`maidan_types::ApprovalGateKind::FailedClaims`] on each that has
+    /// none, requested on account of whoever held it last. Returns each gate's
+    /// `ApprovalRequested`, appended in the same transaction. A claim fails
+    /// when its lease lapses on an open thread, when a plain release finds no
+    /// message, checkpoint or result of the holder's from the hold, or when it
+    /// is declined as `unworkable`; a release that finds one, any change of
+    /// the thread's state, and an answer to the gate start the count again.
+    /// `claim_next` stops offering the thread at the limit, before the gate
+    /// opens, and a claim or assignment by name is refused. Any answer forgets
+    /// the failures, with the backoffs and `unworkable` declines they left on
+    /// members; declining or cancelling then parks the thread. Concurrent
+    /// callers open one gate between them.
+    async fn open_failed_claim_gates(&self, limit: i64) -> Result<Vec<StoredEvent>, StoreError>;
 
     /// Report up to `limit` leased claims taken before `claimed_before` whose
     /// holder has not acknowledged them, appending a `ClaimUnacknowledged`
@@ -3455,6 +3508,61 @@ pub trait AssignmentStore: Send + Sync {
         lease_id: ClaimLeaseId,
     ) -> Result<Thread, StoreError>;
 
+    /// Replace the thread's checkpoint (Next 53): the claim holder's note of
+    /// where the work stands, for whoever holds the task next. Fenced as
+    /// [`Self::acknowledge_claim`] is, so a holder whose claim ended cannot
+    /// overwrite its successor's. No event: it moves no state, and it counts as
+    /// the holder's progress, as its own message does. `NotFound` if the thread
+    /// does not exist; [`StoreError::ClaimLost`] if the caller does not hold it
+    /// under a live `lease_id`.
+    async fn write_claim_checkpoint(
+        &self,
+        thread_id: ThreadId,
+        member_id: MemberId,
+        lease_id: ClaimLeaseId,
+        checkpoint: maidan_types::NewClaimCheckpoint,
+    ) -> Result<maidan_types::ClaimCheckpoint, StoreError>;
+
+    /// The thread's checkpoint, whoever wrote it; `None` when nobody did. It
+    /// outlives the claim it was written under. Not an error for a missing
+    /// thread, as [`Self::get_thread_attributes`] is not.
+    async fn get_claim_checkpoint(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError>;
+
+    /// Keep a transcript of what the holder did under `lease_id` (Next 63).
+    /// Its bytes are in the artifact store already; this writes the artifact's
+    /// row, the workspace's ref and the record together.
+    /// [`StoreError::ClaimLost`] unless the claim is or was `member_id`'s: it
+    /// may have ended, since an agent can let go of it before it exits.
+    /// `Conflict` when the workspace has run records off, or the claim has
+    /// another transcript; the same one again answers as the first did.
+    async fn keep_run_record(
+        &self,
+        thread_id: ThreadId,
+        member_id: MemberId,
+        lease_id: ClaimLeaseId,
+        transcript: NewArtifact,
+    ) -> Result<maidan_types::RunRecord, StoreError>;
+
+    /// The thread's claims, the live one included, newest first, each with the
+    /// transcript it left. Not an error for a missing thread.
+    async fn list_thread_runs(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::ThreadRun>, StoreError>;
+
+    /// Take up to `limit` claims that ended at or after `ended_since` and whose
+    /// trace span nobody has sent yet, oldest first, marking each one sent.
+    /// Replicas split them. A caller that dies before sending loses that span:
+    /// a trace may miss a claim, but never shows one twice.
+    async fn take_untraced_claims(
+        &self,
+        ended_since: chrono::DateTime<chrono::Utc>,
+        limit: i64,
+    ) -> Result<Vec<maidan_types::EndedClaim>, StoreError>;
+
     /// Release a claim (graceful handoff): the current holder returns the
     /// thread to the queue immediately (e.g. a clean shutdown) rather than
     /// letting the lease lapse. Fenced by `(member_id, lease_id)` under a live
@@ -3462,13 +3570,13 @@ pub trait AssignmentStore: Send + Sync {
     /// exist; [`StoreError::ClaimLost`] if the caller isn't the holder, the
     /// token is stale, or the lease expired. A status the holder declared on
     /// the thread is dropped with the claim; one another member declared
-    /// stays. A hold in which the member posted no message of its own and
-    /// stored no result is an empty release: `claim_next` then skips the
+    /// stays. A hold in which the member posted no message of its own, left no
+    /// checkpoint and stored no result is an empty release: `claim_next` then skips the
     /// thread for this member until a backoff that doubles with each empty
     /// release in a row runs out (`claim_next::backed_off`). Usage reported
     /// under the lease takes one step off, so the first such release in a row
     /// holds nothing (`claim_next::release_hold_secs`); a release that showed
-    /// a message or a result ends it.
+    /// a message, a checkpoint or a result ends it.
     async fn release_claim(
         &self,
         thread_id: ThreadId,
@@ -3481,7 +3589,10 @@ pub trait AssignmentStore: Send + Sync {
     ///
     /// With a `decline`, the holder also says it will not work this thread,
     /// and `claim_next` stops handing it to this member (other members are
-    /// unaffected). The decline is written in the release's transaction, so
+    /// unaffected). A `NoCapacity` decline is about the member and not the
+    /// thread: `claim_next` offers the member nothing at all until the time it
+    /// named, or for [`maidan_types::NO_CAPACITY_DEFAULT_SECS`], and a direct
+    /// claim it wins ends that. The decline is written in the release's transaction, so
     /// only the holder of the live lease can record one. An `own_family`
     /// decline needs a review that names its author's family; on any other
     /// thread it is refused with `Conflict` and nothing is released. The
@@ -3627,7 +3738,59 @@ pub trait AssignmentStore: Send + Sync {
         status: DeclaredStatus,
         note: String,
         declared_by: MemberId,
-    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError>;
+    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
+        let (declared, stored) = self
+            .declare_thread_status_with(thread_id, status, note, declared_by, None)
+            .await?;
+        Ok((declared.declaration, stored))
+    }
+    /// The same, and in the same transaction ask a person the question the
+    /// note states, or confirm the answer to one.
+    async fn declare_thread_status_with(
+        &self,
+        thread_id: ThreadId,
+        status: DeclaredStatus,
+        note: String,
+        declared_by: MemberId,
+        step: Option<maidan_types::QuestionStep>,
+    ) -> Result<(maidan_types::DeclaredThreadStatus, StoredEvent), StoreError>;
+    /// The question an agent asked a person on the thread, answered or not.
+    async fn get_thread_question(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError>;
+    /// Post a person's answer to question `id` in their name, record it on the
+    /// question and drop the declaration that waited on it. The caller has
+    /// checked that `answered_by` is a person acting for themselves.
+    async fn answer_thread_question(
+        &self,
+        thread_id: ThreadId,
+        id: maidan_types::QuestionId,
+        answer: maidan_types::NewQuestionAnswer,
+        answered_by: MemberId,
+        dm_conversation_id: Option<DmConversationId>,
+    ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError>;
+    /// Take a person's message as the answer, in their own words, to the
+    /// question that was open when they wrote it. Whether there was one.
+    async fn answer_thread_question_by_message(
+        &self,
+        message: &Message,
+    ) -> Result<bool, StoreError>;
+    /// A workspace's open threads whose question, asked by an agent, no person
+    /// has answered: (thread_id, title, owner_id, question), oldest first. One
+    /// stays listed after its asker's claim ended.
+    async fn list_open_thread_questions(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<
+        Vec<(
+            ThreadId,
+            Option<String>,
+            Option<MemberId>,
+            maidan_types::ThreadQuestion,
+        )>,
+        StoreError,
+    >;
     /// Clear a thread's status declaration. Used when a human responds —
     /// the declaration is superseded by human activity. Returns the cleared
     /// declaration; `None` if there was none (idempotent).

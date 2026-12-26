@@ -129,6 +129,9 @@ pub(crate) fn abandoned_delete() -> BlobReap {
 pub const SIGNUP_IDENTITY_TAKEN: &str =
     "this identity already has a workspace here; sign in instead";
 
+/// Why a transcript was refused: the workspace has not turned run records on.
+pub const RUN_RECORDS_OFF: &str = "this workspace keeps no run records";
+
 /// Why a review-requirement write was refused: it would lower the requirement
 /// and the caller may not. Checked in the write's transaction.
 pub const REVIEW_LOWER_REFUSAL: &str =
@@ -165,6 +168,7 @@ pub mod error;
 pub mod group_dm;
 pub mod idempotency;
 pub mod lag_resume;
+mod land_gate_advice;
 pub mod log_snapshot;
 pub mod mcp_subscriptions;
 pub mod media_retention;

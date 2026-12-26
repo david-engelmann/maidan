@@ -77,10 +77,24 @@ connection and the token's tools without a model.
 harness run. Before each run it checks the host's load and disk, polls the
 queue depth for its engine and repository, and runs the repository's
 preflight, all outside the harness sandbox. It then claims, runs the whole
-harness under `capped` and always releases the claim, on SIGTERM too. A seat
+harness under `capped` in a clone made for that run, and always releases the
+claim, on SIGTERM too. A harness that stalls is killed, what an unfinished run
+left is saved and noted in a checkpoint, and a spent quota releases the task
+until the time it is back. A seat
 runs Codex, Claude Code, Gemini CLI or ZCode, and says which provider
 serves its model, so a GLM seat (ZCode, or Claude Code on z.ai's endpoint)
 reports the `zhipu` family and declines its own family's reviews.
+
+## Runner contract
+
+[`runner-contract/`](runner-contract/) tests a runner, yours or the two here,
+against a real server: one task delivered and sent back, a question to a person,
+a crash, a claim given to somebody else, and a spent quota
+([Runner contract](../docs/Runner-Contract.md)).
+
+[`run-record/`](run-record/) keeps a transcript of a run, without its secrets,
+for whoever reads the task afterwards. The seat runner and the OpenRouter
+claimant use it; a script of yours can too.
 
 ## Claude Code and Cursor sessions
 

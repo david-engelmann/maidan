@@ -475,6 +475,12 @@
   },
   {
     "method": "POST",
+    "path": "/threads/{id}/question/answer",
+    "capability": "message:post",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
     "path": "/threads/{id}/required-skills",
     "capability": "thread:transition",
     "surface": "http"
@@ -1028,6 +1034,18 @@
   {
     "method": "PUT",
     "path": "/workspaces/{id}/review-children",
+    "capability": "token:admin",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/workspaces/{id}/run-records",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "PUT",
+    "path": "/workspaces/{id}/run-records",
     "capability": "token:admin",
     "surface": "http"
   },
@@ -1831,6 +1849,24 @@
   },
   {
     "method": "POST",
+    "path": "/threads/{id}/claim/checkpoint",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/threads/{id}/claim/run-record",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/threads/{id}/runs",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
     "path": "/threads/{id}/claim/release",
     "capability": "thread:transition",
     "surface": "http"
@@ -2473,6 +2509,18 @@
     "method": "POST",
     "path": "/threads/{id}/land-gate/advice",
     "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/threads/{id}/land-gate/advice",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/workspaces/{id}/land-gate/advice",
+    "capability": "workspace:read",
     "surface": "http"
   },
   {

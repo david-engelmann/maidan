@@ -12,8 +12,9 @@ use chrono::{DateTime, Utc};
 use maidan_types::{ClaimStallReason, Thread, ThreadState};
 
 /// Columns a board read selects beside the thread row, with the thread
-/// aliased `t`: the holder's latest message on the thread and its active
-/// declaration. Guarded by the holder so an unheld thread costs no lookup.
+/// aliased `t`: the holder's latest message on the thread, its active
+/// declaration and the checkpoint it wrote under this claim. Guarded by the
+/// holder so an unheld thread costs no lookup.
 pub(crate) const PROGRESS_COLUMNS: &str = "
                 CASE WHEN t.assignee_id IS NOT NULL AND t.work_started_at IS NOT NULL THEN (
                    SELECT MAX(m.posted_at) FROM maidan_messages m
@@ -22,9 +23,13 @@ pub(crate) const PROGRESS_COLUMNS: &str = "
                 CASE WHEN t.assignee_id IS NOT NULL AND t.work_started_at IS NOT NULL THEN (
                    SELECT s.declared_at FROM maidan_thread_status s
                    WHERE s.thread_id = t.id AND s.declared_by = t.assignee_id
-                 ) END AS holder_declared_at";
+                 ) END AS holder_declared_at,
+                CASE WHEN t.assignee_id IS NOT NULL AND t.work_started_at IS NOT NULL THEN (
+                   SELECT c.written_at FROM maidan_claim_checkpoints c
+                   WHERE c.thread_id = t.id AND c.lease_id = t.claim_lease_id
+                 ) END AS holder_checkpoint_at";
 
-/// Set [`Thread::last_progress_at`] from the row's thread and the two
+/// Set [`Thread::last_progress_at`] from the row's thread and the three
 /// [`PROGRESS_COLUMNS`]. Only an open thread held on a lease its holder
 /// acknowledged has a progress clock: a lease-less assignment is a person's,
 /// and an unacknowledged claim is the reaper's `ClaimUnacknowledged`.
@@ -32,12 +37,13 @@ pub(crate) fn set_last_progress(
     thread: &mut Thread,
     holder_posted_at: Option<DateTime<Utc>>,
     holder_declared_at: Option<DateTime<Utc>>,
+    holder_checkpoint_at: Option<DateTime<Utc>>,
 ) {
     let working = thread.state == ThreadState::Open
         && thread.assignee_id.is_some()
         && thread.assignment_expires_at.is_some();
     thread.last_progress_at = match (working, thread.work_started_at) {
-        (true, Some(started)) => [holder_posted_at, holder_declared_at]
+        (true, Some(started)) => [holder_posted_at, holder_declared_at, holder_checkpoint_at]
             .into_iter()
             .flatten()
             .fold(started, DateTime::max)
@@ -57,18 +63,24 @@ pub(crate) struct StallCandidate {
     pub work_started_at: Option<DateTime<Utc>>,
     pub holder_posted_at: Option<DateTime<Utc>>,
     pub holder_declared_at: Option<DateTime<Utc>>,
+    pub holder_checkpoint_at: Option<DateTime<Utc>>,
     pub holder_status: Option<String>,
 }
 
 impl StallCandidate {
-    /// When the holder last showed progress: its acknowledgement, own message
-    /// or own declaration. `None` while the claim is unacknowledged.
+    /// When the holder last showed progress: its acknowledgement, own message,
+    /// own declaration or checkpoint. `None` while the claim is
+    /// unacknowledged.
     pub fn last_progress_at(&self) -> Option<DateTime<Utc>> {
         self.work_started_at.map(|started| {
-            [self.holder_posted_at, self.holder_declared_at]
-                .into_iter()
-                .flatten()
-                .fold(started, DateTime::max)
+            [
+                self.holder_posted_at,
+                self.holder_declared_at,
+                self.holder_checkpoint_at,
+            ]
+            .into_iter()
+            .flatten()
+            .fold(started, DateTime::max)
         })
     }
 
