@@ -1831,6 +1831,12 @@
   },
   {
     "method": "POST",
+    "path": "/threads/{id}/claim/checkpoint",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
     "path": "/threads/{id}/claim/release",
     "capability": "thread:transition",
     "surface": "http"

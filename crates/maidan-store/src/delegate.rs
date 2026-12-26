@@ -3712,6 +3712,13 @@ macro_rules! store_delegations {
                 threads::reap_expired_claims(self.pool(), &self.claim_grace, now, limit).await
             }
 
+            async fn open_failed_claim_gates(
+                &self,
+                limit: i64,
+            ) -> Result<Vec<StoredEvent>, StoreError> {
+                failed_claims::open_gates(self.pool(), limit).await
+            }
+
             async fn report_unacknowledged_claims(
                 &self,
                 now: chrono::DateTime<chrono::Utc>,
@@ -3774,6 +3781,39 @@ macro_rules! store_delegations {
                     lease_id,
                 )
                 .await
+            }
+
+            async fn write_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+                member_id: MemberId,
+                lease_id: ClaimLeaseId,
+                checkpoint: maidan_types::NewClaimCheckpoint,
+            ) -> Result<maidan_types::ClaimCheckpoint, StoreError> {
+                claim_checkpoints::write(
+                    self.pool(),
+                    &self.claim_grace,
+                    thread_id,
+                    member_id,
+                    lease_id,
+                    checkpoint,
+                )
+                .await
+            }
+
+            async fn get_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError> {
+                claim_checkpoints::get(self.read_pool(), thread_id).await
+            }
+
+            async fn take_untraced_claims(
+                &self,
+                ended_since: chrono::DateTime<chrono::Utc>,
+                limit: i64,
+            ) -> Result<Vec<maidan_types::EndedClaim>, StoreError> {
+                ended_claims::take_untraced(self.pool(), ended_since, limit).await
             }
 
             async fn release_claim(

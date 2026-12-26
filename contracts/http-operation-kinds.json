@@ -212,6 +212,7 @@
   {"method":"POST","path":"/threads/{id}/cancel","kind":"changes"},
   {"method":"GET","path":"/threads/{id}/children","kind":"reads"},
   {"method":"POST","path":"/threads/{id}/claim/acknowledge","kind":"changes"},
+  {"method":"POST","path":"/threads/{id}/claim/checkpoint","kind":"changes"},
   {"method":"POST","path":"/threads/{id}/claim/release","kind":"changes"},
   {"method":"POST","path":"/threads/{id}/claim/renew","kind":"changes"},
   {"method":"POST","path":"/threads/{id}/close-abandoned","kind":"changes"},

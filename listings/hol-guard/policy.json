@@ -69,6 +69,7 @@
     "cancel_wait": "shape",
     "cast_vote": "converse",
     "catch_up_events": "read",
+    "checkpoint_claim": "loop",
     "claim_next_thread": "loop",
     "claim_next_workspace_thread": "loop",
     "claim_thread": "loop",

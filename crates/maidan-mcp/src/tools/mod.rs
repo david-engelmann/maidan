@@ -597,6 +597,7 @@ pub fn required_capability(name: &str) -> Result<&'static str, McpError> {
         | "claim_next_workspace_thread"
         | "renew_claim"
         | "acknowledge_claim"
+        | "checkpoint_claim"
         | "release_claim"
         | "release_own_claims"
         | "set_thread_footprint"
@@ -927,6 +928,7 @@ fn tool<'a>(
         }
         "renew_claim" => boxed(move || thread::renew_claim(server, auth, args)),
         "acknowledge_claim" => boxed(move || thread::acknowledge_claim(server, auth, args)),
+        "checkpoint_claim" => boxed(move || thread::checkpoint_claim(server, auth, args)),
         "release_claim" => boxed(move || thread::release_claim(server, auth, args)),
         "release_own_claims" => boxed(move || thread::release_own_claims(server, auth, args)),
         "set_thread_footprint" => boxed(move || thread::set_thread_footprint(store, args)),

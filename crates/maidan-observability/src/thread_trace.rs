@@ -2,24 +2,27 @@
 //!
 //! A thread's trace id is its UUID, so every stage of its work (claim,
 //! acknowledge, result, review verdict, delivery) lands in one trace without
-//! storing anything on the thread. A seat's harness joins the same trace by
-//! sending [`thread_trace`]'s `traceparent` with its own spans.
+//! storing anything on the thread. Each stage is a mark with no length; the
+//! claim itself is a span from when it was taken to when it ended
+//! ([`crate::ClaimSpans`]). A seat's harness hangs its own spans under that
+//! one by sending [`claim_trace`]'s `traceparent`.
 //!
-//! Redaction contract: a stage span carries only the keys in
+//! Redaction contract: a stage or claim span carries only the keys in
 //! [`SPAN_ATTRIBUTE_KEYS`]. Ids (thread, workspace, member) are span
 //! attributes and never metric labels. Free text an event carries (a
 //! selector, an error, a note, a repo) is never recorded.
 
-use maidan_types::{Event, ThreadId, TraceContext, WorkspaceId};
+use maidan_types::{ClaimLeaseId, Event, ThreadId, TraceContext, WorkspaceId};
+use sha2::{Digest, Sha256};
 use tracing::field::Empty;
 
-/// Every attribute key a thread stage span may carry. The tests hold the
-/// spans to this list.
+/// Every attribute key a thread's stage and claim spans may carry. The tests
+/// hold the spans to this list.
 pub const SPAN_ATTRIBUTE_KEYS: &[&str] = &[
     "stage",
-    "thread_id",
-    "workspace_id",
-    "member_id",
+    "maidan.thread_id",
+    "maidan.workspace_id",
+    "maidan.member_id",
     "verdict",
     "surface",
     "outcome",
@@ -49,6 +52,18 @@ pub fn thread_trace(thread_id: ThreadId) -> TraceContext {
         trace_id
     };
     TraceContext::from_ids(trace_id, span_id, true, None).unwrap_or_else(TraceContext::root)
+}
+
+/// The trace context of one claim's span: [`thread_trace`]'s trace, and a span
+/// id anyone holding the lease id can work out before the span exists, which
+/// is when the claim ends. It is a digest because the lease id is a fencing
+/// token, and a trace is read by more people than hold claims.
+pub fn claim_trace(thread_id: ThreadId, lease_id: ClaimLeaseId) -> TraceContext {
+    let thread = thread_trace(thread_id);
+    let digest = Sha256::digest(lease_id.0.as_bytes());
+    let mut span_id = [0u8; 8];
+    span_id.copy_from_slice(&digest[..8]);
+    TraceContext::from_ids(*thread.trace_id(), span_id, true, None).unwrap_or(thread)
 }
 
 /// The stage of a thread's work an event marks, or `None` for an event that
@@ -86,9 +101,9 @@ fn stage_span(stage: &'static str, thread_id: ThreadId) -> tracing::Span {
         target: "maidan::thread",
         "maidan.thread",
         stage,
-        thread_id = %thread_id,
-        workspace_id = Empty,
-        member_id = Empty,
+        maidan.thread_id = %thread_id,
+        maidan.workspace_id = Empty,
+        maidan.member_id = Empty,
         verdict = Empty,
         surface = Empty,
         outcome = Empty,
@@ -105,10 +120,10 @@ pub fn observe_event(event: &Event) {
     };
     let span = stage_span(stage, thread_id);
     if let Some(workspace_id) = event.workspace_id() {
-        span.record("workspace_id", tracing::field::display(workspace_id));
+        span.record("maidan.workspace_id", tracing::field::display(workspace_id));
     }
     if let Some(member_id) = event.member_id() {
-        span.record("member_id", tracing::field::display(member_id));
+        span.record("maidan.member_id", tracing::field::display(member_id));
     }
     match event {
         Event::ReviewSubmitted { decision, .. } => {
@@ -134,7 +149,7 @@ pub fn observe_stage(
 ) {
     let span = stage_span(stage.as_str(), thread_id);
     if let Some(workspace_id) = workspace_id {
-        span.record("workspace_id", tracing::field::display(workspace_id));
+        span.record("maidan.workspace_id", tracing::field::display(workspace_id));
     }
     if let Some(surface) = surface {
         span.record("surface", closed(SURFACES, surface));
@@ -171,6 +186,7 @@ mod tests {
     use tracing::span::{Attributes, Id, Record};
     use tracing::Subscriber;
     use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+    use uuid::Uuid;
 
     use super::*;
 
@@ -301,6 +317,29 @@ mod tests {
         let trace = thread_trace(thread_id);
         assert_eq!(trace.trace_id(), thread_id.0.as_bytes());
         assert_eq!(trace, thread_trace(thread_id));
+    }
+
+    /// The seat runner's own test holds the same vector
+    /// (`examples/seat-runner/tests/test_seat_runner.py`), so a harness and
+    /// the server cannot drift apart on where a claim's span is.
+    #[test]
+    fn a_claims_span_id_is_a_digest_of_its_lease_in_its_threads_trace() {
+        let thread_id = ThreadId(Uuid::from_u128(0x0199_0000_0000_7000_8000_0000_0000_0001));
+        let lease_id = ClaimLeaseId(Uuid::from_u128(0x0199_0000_0000_7000_8000_0000_0000_0002));
+        let trace = claim_trace(thread_id, lease_id);
+        assert_eq!(trace.trace_id(), thread_trace(thread_id).trace_id());
+        assert_eq!(
+            trace.traceparent(),
+            "00-01990000000070008000000000000001-4fc8061b7b36bcec-01"
+        );
+        assert!(
+            !lease_id
+                .0
+                .simple()
+                .to_string()
+                .contains(&trace.traceparent()[36..52]),
+            "the lease id is a fencing token"
+        );
     }
 
     #[test]

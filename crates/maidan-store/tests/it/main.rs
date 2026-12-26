@@ -98,6 +98,9 @@ mod child_threads;
 #[path = "../claim_boot_grace.rs"]
 mod claim_boot_grace;
 
+#[path = "../claim_checkpoint.rs"]
+mod claim_checkpoint;
+
 #[path = "../claim_deadline.rs"]
 mod claim_deadline;
 
@@ -107,11 +110,17 @@ mod claim_empty_release_backoff;
 #[path = "../claim_ended_thread.rs"]
 mod claim_ended_thread;
 
+#[path = "../claim_failed_limit.rs"]
+mod claim_failed_limit;
+
 #[path = "../claim_footprints.rs"]
 mod claim_footprints;
 
 #[path = "../claim_lane_routing.rs"]
 mod claim_lane_routing;
+
+#[path = "../claim_no_capacity.rs"]
+mod claim_no_capacity;
 
 #[path = "../claim_open_only.rs"]
 mod claim_open_only;
@@ -211,6 +220,9 @@ mod egress_targets;
 
 #[path = "../email_digest.rs"]
 mod email_digest;
+
+#[path = "../ended_claims.rs"]
+mod ended_claims;
 
 #[path = "../ending_early_cleanup.rs"]
 mod ending_early_cleanup;
