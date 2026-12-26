@@ -1395,6 +1395,30 @@ the last, and declaring anything else without `answer_received` takes back a
 question of yours that nobody answered. An answer to a question that was
 replaced, taken back or already answered is a `409`.
 
+#### Answering from Slack
+
+A person who links their Slack account gets each question that would notify
+them as a direct message, with a button for every option. In the console, open
+Tools, Preferences, Answer from Slack, and paste the member ID from your Slack
+profile (`PUT /members/{id}/slack-account` with `{"slack_user_id": "U012AB3CD"}`,
+`member:self`). Slack then sends that account a button, and nothing is linked
+until it is pressed.
+
+- **A press is that person's answer.** It is posted as their message, and its
+  `provenance` says it came through Slack. The Slack message then says what was
+  answered. A press by anybody else records nothing and points to Maidan.
+- **It is checked when it is pressed.** The member must still be able to sign
+  in and to read the task, and the question must still be open.
+- **Some things stay in Maidan.** A question with a `draft` arrives without
+  answer buttons, because the draft has to be read first. An approval gate is
+  never sent. Answers in your own words are given in Needs you.
+- **One Slack account, one member.** Confirming it for somebody else unlinks it
+  here. `DELETE /members/{id}/slack-account` unlinks it, and `GET` shows whether
+  it was confirmed.
+
+The workspace needs Slack [connected](Production.md#connect-a-workspaces-own-github-slack-and-linear),
+with its app's Interactivity URL set.
+
 ### Linking evidence to a thread
 
 Attach what a reviewer should look at with `link_thread_artifact {thread_id,

@@ -437,7 +437,7 @@ async fn a_press_counts_only_for_whom_the_account_was_confirmed() {
     assert_eq!(w.press("home", ADA, &keep, "frozen").await, StatusCode::OK);
     assert!(w.slack.became("frozen").await.contains("not linked"));
     open(&w).await;
-    w.store.unfreeze_member(w.person.member_id).await.unwrap();
+    w.store.unfreeze_member(w.person.member_id, w.other.member_id).await.unwrap();
 
     // One who lost the channel cannot read the task, so cannot answer on it.
     let (hidden, _) = w.asks(true, Value::Null).await;
