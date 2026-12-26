@@ -44,7 +44,8 @@
     }
   },
   "open_world_exceptions": {
-    "post_message": "open-world only because a message that starts with a registered slash command runs its handler; registering a handler is the authority tier, so a plain post stays inherit"
+    "post_message": "open-world only because a message that starts with a registered slash command runs its handler; registering a handler is the authority tier, so a plain post stays inherit",
+    "advise_land_gate": "open-world only because it asks the decision model the workspace chose and holds the key for; what it writes, the answer, stays in Maidan, so asking stays inherit"
   },
   "tools": {
     "abort_artifact_multipart": "loop",
@@ -57,7 +58,7 @@
     "add_reviewer": "gate",
     "add_thread_dependency": "shape",
     "add_thread_required_skill": "shape",
-    "advise_land_gate": "read",
+    "advise_land_gate": "shape",
     "allow_secret_egress_host": "authority",
     "amend_plan": "loop",
     "approval_decide": "gate",

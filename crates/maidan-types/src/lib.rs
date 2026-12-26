@@ -8,6 +8,7 @@
 
 pub mod cancel;
 pub mod change_metrics;
+pub mod ci_evidence;
 pub mod claim_release;
 pub mod connection;
 pub mod content_seal;
@@ -27,6 +28,7 @@ pub mod freeze;
 pub mod ids;
 pub mod intake;
 pub mod land_gate;
+pub mod land_gate_advice;
 pub mod lexicon;
 pub mod linear_notice;
 pub mod log_snapshot;
@@ -66,6 +68,7 @@ pub mod workspace_invite;
 
 pub use cancel::*;
 pub use change_metrics::*;
+pub use ci_evidence::*;
 pub use claim_release::*;
 pub use connection::*;
 pub use content_seal::*;
@@ -85,6 +88,7 @@ pub use freeze::*;
 pub use ids::*;
 pub use intake::*;
 pub use land_gate::*;
+pub use land_gate_advice::*;
 pub use lexicon::*;
 pub use linear_notice::*;
 pub use log_snapshot::*;

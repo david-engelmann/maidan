@@ -2886,6 +2886,39 @@ macro_rules! store_delegations {
             ) -> Result<Vec<LandGateVerdict>, StoreError> {
                 land_gate::history(self.read_pool(), thread_id).await
             }
+
+            async fn record_land_gate_advice(
+                &self,
+                new: NewLandGateAdvice,
+            ) -> Result<i64, StoreError> {
+                land_gate_advice::record(self.pool(), &new).await
+            }
+
+            async fn list_land_gate_advice(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
+                land_gate_advice::for_thread(self.read_pool(), thread_id).await
+            }
+
+            async fn page_land_gate_advice(
+                &self,
+                workspace_id: WorkspaceId,
+                readable_by: MemberId,
+                after: i64,
+                limit: i64,
+            ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
+                // The primary: the page reads who may open each thread, and a
+                // member removed from a channel stops seeing it at once.
+                land_gate_advice::for_workspace(
+                    self.pool(),
+                    workspace_id,
+                    readable_by,
+                    after,
+                    limit,
+                )
+                .await
+            }
         }
     };
     ($store:ty, MemoryBlockStore) => {
@@ -3659,6 +3692,13 @@ macro_rules! store_delegations {
                 thread_id: ThreadId,
             ) -> Result<Vec<maidan_types::PullCi>, StoreError> {
                 pull_ci::list_for_thread(self.read_pool(), thread_id).await
+            }
+
+            async fn list_delivered_ci(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<maidan_types::CiEvidence>, StoreError> {
+                pull_ci::delivered(self.read_pool(), thread_id).await
             }
 
             async fn list_slots(

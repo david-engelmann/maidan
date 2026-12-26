@@ -1522,6 +1522,11 @@ pub struct WorkspaceExport {
     pub message_edits: Vec<MessageEdit>,
     pub pins: Vec<Pin>,
     pub references: Vec<Reference>,
+    /// What decision models said of the workspace's hand-offs. Taken out with
+    /// the rest, and not brought back by an import: it is a record of what
+    /// this instance asked, and a bundle's word for it is not one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub land_gate_advice: Vec<crate::LandGateAdviceRecord>,
 }
 
 /// A workspace's content graph for import — the flat, id-linked collections of

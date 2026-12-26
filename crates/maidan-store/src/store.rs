@@ -2717,6 +2717,25 @@ pub trait LandGateStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Vec<LandGateVerdict>, StoreError>;
+    /// Keep one answer a decision model gave about a thread's hand-off
+    /// (Next 56), as asked by the current request's principal, and return its
+    /// id. Nothing about the gate changes.
+    async fn record_land_gate_advice(&self, new: NewLandGateAdvice) -> Result<i64, StoreError>;
+    /// Every answer kept about a thread, oldest first, each with what became
+    /// of the hand-off it was given for.
+    async fn list_land_gate_advice(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<LandGateAdviceRecord>, StoreError>;
+    /// A page of the answers kept in a workspace on the threads `readable_by`
+    /// may read, oldest first: at most `limit`, past the id `after`.
+    async fn page_land_gate_advice(
+        &self,
+        workspace_id: WorkspaceId,
+        readable_by: MemberId,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<LandGateAdviceRecord>, StoreError>;
 }
 
 #[async_trait]
@@ -3313,6 +3332,12 @@ pub trait AssignmentStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Vec<maidan_types::PullCi>, StoreError>;
+    /// The checks on each open pull request a thread delivers, as last read,
+    /// in the form a review packet pins them. One it only watches is left out.
+    async fn list_delivered_ci(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::CiEvidence>, StoreError>;
     /// The slots in a workspace: each with a capacity, and each in use, with
     /// how many live claims hold it.
     async fn list_slots(

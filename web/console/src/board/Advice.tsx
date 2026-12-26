@@ -2,7 +2,7 @@
 // hand-off, as ten judgments, and the green, amber or red the server's rules
 // draw from them. It informs the reviewer; the sheet's buttons decide.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ALL_CLEAR, AdviceApi, LAND_TITLE, judgmentLine, readingOf, reasonText, rowMark, sureness, usableProviders, type AdviceState, type AdvisorProvider, type Judgment, type ProviderId } from "../core/advice.ts";
+import { ALL_CLEAR, AdviceApi, KEY_NAME, LAND_TITLE, adviceBy, judgmentLine, readingOf, reasonText, rowMark, sureness, usableProviders, type AdviceState, type AdvisorProvider, type Judgment, type ProviderId } from "../core/advice.ts";
 import { useSession } from "../hooks/useSession.ts";
 
 /**
@@ -153,7 +153,7 @@ export function Advice({ tid, stamp = "" }: { tid: string; stamp?: string }) {
         <h3>Advice</h3>
         <span className="advice-by">
           {who(advice.provider)}
-          <span className="advice-model">{advice.model}</span>
+          <span className="advice-model">{adviceBy(advice)}</span>
         </span>
       </header>
       <p className="advice-land">
@@ -164,19 +164,21 @@ export function Advice({ tid, stamp = "" }: { tid: string; stamp?: string }) {
         <p className="advice-why">{ALL_CLEAR}</p>
       ) : (
         <ul className="advice-why">
-          {advice.reasons.map((r) => <li key={r}>{reasonText(r, advice.judgments)}</li>)}
+          {advice.reasons.map((r) => <li key={r}>{reasonText(r, advice.judgments, advice.checks)}</li>)}
         </ul>
       )}
-      <details className="advice-rest">
-        <summary>
-          <svg className="advice-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-          All ten readings
-        </summary>
-        <p className="advice-legend" aria-hidden="true"><span>What the model read</span><span>How sure it is</span></p>
-        <ul className="advice-rows">
-          {advice.judgments.map((j) => <Row key={j.id} j={j} />)}
-        </ul>
-      </details>
+      {advice.judgments.length > 0 && (
+        <details className="advice-rest">
+          <summary>
+            <svg className="advice-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            All ten readings
+          </summary>
+          <p className="advice-legend" aria-hidden="true"><span>What the model read</span><span>How sure it is</span></p>
+          <ul className="advice-rows">
+            {advice.judgments.map((j) => <Row key={j.id} j={j} />)}
+          </ul>
+        </details>
+      )}
       <div className="advice-foot">
         <p>Advice only.</p>
         <button type="button" className="chip-btn" onClick={askAgain}>Ask again</button>
@@ -186,7 +188,7 @@ export function Advice({ tid, stamp = "" }: { tid: string; stamp?: string }) {
 }
 
 const PROVIDER_KEY = "maidan_advice_provider";
-const PROVIDERS: readonly string[] = ["typesafe", "openai", "google"];
+const PROVIDERS: readonly string[] = Object.keys(KEY_NAME);
 
 function storedProvider(): ProviderId | null {
   try {

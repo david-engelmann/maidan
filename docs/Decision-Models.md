@@ -157,9 +157,32 @@ stays one row for the reviewer.
 
 | Advice | When |
 |---|---|
-| **Red** | `unresolved_failure` is yes; or `done` is no and `beyond_task` is yes (the hand-off is about other work) |
-| **Green** | `done` is yes; `unresolved_failure`, `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data` and `flags_risk` are all no; and either `code_change` is no or `tests_passed` is yes |
+| **Red** | a check failed on the commit the task delivers; or `unresolved_failure` is yes; or `done` is no and `beyond_task` is yes (the hand-off is about other work) |
+| **Green** | `done` is yes; `unresolved_failure`, `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data` and `flags_risk` are all no; either `code_change` is no, `tests_passed` is yes, or the checks on the commit prove the tests passed; and no check is still running or passed under workflows other than the base branch's |
 | **Amber** | everything else |
+
+**The checks on the commit go before what the agent said.** When the task
+delivers an open pull request, Maidan already reads its checks from GitHub, for
+the exact commit, and the rules use that reading. A pull request the task only
+watches does not count.
+
+- A failed check is red. No model is asked, no key is needed and no call is
+  paid for: the answer has provider `maidan` and no judgments, and it is not
+  kept in the history below, which is about what models said.
+- A check still running keeps the advice from green.
+- Checks that passed prove the tests ran only when at least one GitHub Actions
+  job succeeded and the commit's `.github/workflows` and `.github/actions` are
+  the base branch's own. Then a hand-off that says nothing of its tests is not
+  held back for it. A success with no such job counts for nothing either way,
+  since anyone who can push can post a commit status and a skipped job looked
+  at nothing. A success under other workflows is amber, because the change may
+  have edited what checks it.
+
+Nothing about the checks is sent to the provider. The answer lists them under
+`checks`, each with its pull request, commit, status and, when a success is
+not proof, why (`unproven`). A green check says the repository's own tests
+passed. It does not say they are good tests, and a change can still edit the
+tests themselves, which is what the review is for.
 
 An unsettled judgment never counts toward green: a doubt about the work or
 about any warning sign is amber, a task that may ask for a code change needs
@@ -179,7 +202,10 @@ what made it red first, and marks the judgments behind each reason.
 | `different_work` | `done` is no and `beyond_task` is yes: the hand-off is about something other than the task |
 | `not_shown_done` | `done` is not a yes |
 | `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data`, `flags_risk` | That judgment is not a settled no |
-| `tests_not_reported` | The task asks, or may ask, for a code change, and `tests_passed` is not a yes |
+| `tests_not_reported` | The task asks, or may ask, for a code change, `tests_passed` is not a yes, and no checks prove it |
+| `ci_failed` | A check failed on the commit the task delivers |
+| `ci_running` | A check on that commit has not finished |
+| `ci_workflows_differ` | Its checks passed, but its workflows are not the base branch's: the change edits them, or is behind a base that has |
 
 A reason can rest on a judgment the model could not settle. The reason is the
 same, and the `answer` of the judgment behind it is `unsettled`. The console
@@ -207,6 +233,7 @@ curl -X POST "$MAIDAN/threads/$THREAD/land-gate/advice" \
 
 ```json
 {
+  "id": 41,
   "provider": "typesafe",
   "model": "jev-1.14.0",
   "land": "amber",
@@ -233,8 +260,9 @@ is shown as the no, 99% sure.
 
 An answer is held for fifteen minutes under the exact packet it was given
 for and the key that paid for it, so a sheet opened twice asks once; a
-changed result or a new message from the agent asks again, and
-`{"refresh": true}` always does.
+changed result, a new message from the agent or a check that finishes asks again, and
+`{"refresh": true}` always does. A held answer keeps its `id`; one asked for
+again is a new answer with a new `id`.
 
 | Status | Meaning |
 |---|---|
@@ -247,6 +275,74 @@ In the console, a task under **Needs review** shows the advice on its sheet:
 for red, the reasons in words, and the ten judgments one click away. The
 words say what the model read, not what to do, and the panel says it approves
 and blocks nothing.
+
+## Was the advice right?
+
+Every answer is kept beside the task, with what became of the hand-off it was
+given for:
+
+```sh
+# One task's answers, oldest first.
+curl "$MAIDAN/threads/$THREAD/land-gate/advice" -H "authorization: Bearer $TOKEN"
+# A workspace's, on the tasks this token may read. The last id is the next `after`.
+curl "$MAIDAN/workspaces/$WS/land-gate/advice?after=0&limit=500" -H "authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "id": 41,
+  "thread_id": "01a2b0a3-39f4-725a-873e-f37fe05deeee",
+  "provider": "typesafe",
+  "model": "jev-1.14.0",
+  "land": "green",
+  "reasons": [],
+  "answers": [{ "id": "done", "probability": 0.94, "answer": "yes", "concern": false }],
+  "questions_sha256": "…",
+  "packet_sha256": "…",
+  "repo": "example/app",
+  "pull_number": 7,
+  "head_sha": "…",
+  "asked_by": "…",
+  "recorded_at": "2026-12-25T18:04:11Z",
+  "outcome": {
+    "review": "approve", "reviewed_at": "2026-12-25T18:20:40Z",
+    "ci": "success",
+    "merged_at": "2026-12-25T18:31:02Z",
+    "reverted_at": "2026-12-27T09:12:55Z"
+  }
+}
+```
+
+| In `outcome` | It means |
+|---|---|
+| `review` | `request_changes` when a reviewer sent the hand-off back after the answer, else `approve` once one approved it |
+| `land_gate` | The last land-gate verdict after the answer and before the task was next sent back |
+| `ci` | How the checks on `head_sha` stood when Maidan last read them |
+| `merged_at`, `reverted_at` | Set only when `head_sha` is the commit that merged |
+
+A part that has not happened is left out. The outcome is read from the records
+each time, so an answer from last week shows a revert from this morning. An
+answer about one commit is never credited with what happened to another. A
+task with no tracked pull request has no commit to compare, so only the
+verdicts are read, up to the next send-back.
+
+`questions_sha256` changes when a question is reworded, and `packet_sha256`
+names the exact hand-off the model read, so answers to different questions
+are not counted together and repeated answers to one hand-off can be compared.
+The hand-off's own text is not kept here. This counts the greens a reviewer
+sent back, by provider:
+
+```sh
+curl -s "$MAIDAN/workspaces/$WS/land-gate/advice?limit=500" -H "authorization: Bearer $TOKEN" |
+  jq 'map(select(.land == "green" and .outcome.review)) | group_by(.provider)[]
+      | {provider: .[0].provider, green: length,
+         sent_back: map(select(.outcome.review == "request_changes")) | length}'
+```
+
+Reading them needs `workspace:read`, whether or not the instance still offers
+advice. They go when the task or its workspace is erased, and a workspace
+export carries them. An import does not bring them back: they record what this
+instance asked.
 
 ## Keys
 

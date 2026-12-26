@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 
 use maidan_types::{
-    is_qualifying_pass, AttestationTier, EvidenceAttestation, EvidenceKind, EvidenceManifest,
-    LandColor, LandGateStatus, MemberId,
+    is_qualifying_pass, AttestationTier, CiEvidence, DeliveredCi, EvidenceAttestation,
+    EvidenceKind, EvidenceManifest, LandColor, LandGateStatus, MemberId,
 };
 
 /// Who put a piece of evidence in front of the reviewers: the member, and the
@@ -84,14 +84,16 @@ pub(crate) enum GateReading {
 }
 
 /// The tier of every piece of evidence in `manifest`, in a fixed order (the
-/// result, the artifacts as the manifest sorts them, then the land-gate pass)
-/// so the same facts always give the same root.
+/// result, the artifacts as the manifest sorts them, the land-gate pass, then
+/// the checks) so the same facts always give the same root.
 ///
 /// - `self_reported`: the result or an artifact put there by one of the
-///   thread's workers (or a delegate that worked it).
+///   thread's workers (or a delegate that worked it), or checks that passed
+///   but that the work could have made pass.
 /// - `attached`: the result or an artifact put there by anyone else.
 /// - `verified`: a land-gate pass standing at the hand-off that the close gate
-///   would accept.
+///   would accept, or checks that passed on every commit delivered and that
+///   the work could not have made pass.
 pub(crate) fn attest(
     manifest: &EvidenceManifest,
     result_author: Option<Author>,
@@ -105,7 +107,7 @@ pub(crate) fn attest(
             kind: EvidenceKind::Result,
             sha256: Some(result.sha256.clone()),
             tier: author.tier(workers),
-            attested_by: author.member,
+            attested_by: Some(author.member),
         });
     }
     for sha in &manifest.artifacts {
@@ -114,7 +116,7 @@ pub(crate) fn attest(
                 kind: EvidenceKind::Artifact,
                 sha256: Some(sha.clone()),
                 tier: author.tier(workers),
-                attested_by: author.member,
+                attested_by: Some(author.member),
             });
         }
     }
@@ -125,10 +127,26 @@ pub(crate) fn attest(
             kind: EvidenceKind::LandGate,
             sha256: pass.artifact_sha.clone(),
             tier: AttestationTier::Verified,
-            attested_by: pass.recorded_by,
+            attested_by: Some(pass.recorded_by),
         });
     }
+    out.extend(attest_ci(&manifest.ci));
     out
+}
+
+/// What the checks speak for: nothing until all of them passed.
+pub(crate) fn attest_ci(checks: &[CiEvidence]) -> Option<EvidenceAttestation> {
+    let tier = match DeliveredCi::of(checks) {
+        DeliveredCi::Verified => AttestationTier::Verified,
+        DeliveredCi::Unproven(_) => AttestationTier::SelfReported,
+        DeliveredCi::Unknown | DeliveredCi::Failed | DeliveredCi::Running => return None,
+    };
+    Some(EvidenceAttestation {
+        kind: EvidenceKind::Ci,
+        sha256: None,
+        tier,
+        attested_by: None,
+    })
 }
 
 #[cfg(test)]
@@ -148,6 +166,7 @@ mod tests {
                 produced_by: by,
             }),
             artifacts: artifacts.iter().map(|s| s.to_string()).collect(),
+            ci: Vec::new(),
             attestations: Vec::new(),
         }
     }
@@ -218,7 +237,7 @@ mod tests {
         assert!(tiers
             .iter()
             .all(|t| t.tier == AttestationTier::SelfReported));
-        assert!(tiers.iter().all(|t| t.attested_by == reviewer));
+        assert!(tiers.iter().all(|t| t.attested_by == Some(reviewer)));
     }
 
     #[test]
@@ -239,7 +258,7 @@ mod tests {
             &GateReading::Unarmed,
         );
         assert_eq!(tiers[0].tier, AttestationTier::SelfReported);
-        assert_eq!(tiers[0].attested_by, owner);
+        assert_eq!(tiers[0].attested_by, Some(owner));
     }
 
     #[test]
@@ -259,6 +278,52 @@ mod tests {
         assert!(!verified(&pass(member(9), false, true, LandColor::Green)));
         assert!(!verified(&GateReading::Pending));
         assert!(!verified(&GateReading::Unarmed));
+    }
+
+    #[test]
+    fn checks_that_passed_are_verified_unless_the_work_could_have_made_them() {
+        use maidan_types::{CiStatus, CiUnproven};
+        let worker = member(1);
+        let tier = |status, unproven| {
+            let mut m = manifest(Some(worker), &[]);
+            m.ci = vec![CiEvidence {
+                repo: "acme/app".into(),
+                pull_number: 7,
+                head_sha: "a".repeat(40),
+                status,
+                failing_jobs: Vec::new(),
+                unproven,
+            }];
+            let tiers = attest(
+                &m,
+                Some(by(worker)),
+                &[],
+                &HashSet::from([worker]),
+                &GateReading::Unarmed,
+            );
+            assert_eq!(tiers[0].kind, EvidenceKind::Result);
+            let ci = tiers.get(1);
+            assert!(ci.is_none_or(|t| t.kind == EvidenceKind::Ci && t.attested_by.is_none()));
+            (ci.map(|t| t.tier), maidan_types::self_reported_only(&tiers))
+        };
+        assert_eq!(
+            tier(CiStatus::Success, None),
+            (Some(AttestationTier::Verified), false)
+        );
+        for doubt in [
+            CiUnproven::WorkflowsDiffer,
+            CiUnproven::NoActionsJob,
+            CiUnproven::WorkflowsUnread,
+        ] {
+            assert_eq!(
+                tier(CiStatus::Success, Some(doubt)),
+                (Some(AttestationTier::SelfReported), true),
+                "{doubt:?}"
+            );
+        }
+        for silent in [CiStatus::Pending, CiStatus::Failure, CiStatus::Unreadable] {
+            assert_eq!(tier(silent, None), (None, true), "{silent:?}");
+        }
     }
 
     #[test]

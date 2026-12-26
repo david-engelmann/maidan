@@ -165,6 +165,7 @@ pub mod error;
 pub mod group_dm;
 pub mod idempotency;
 pub mod lag_resume;
+mod land_gate_advice;
 pub mod log_snapshot;
 pub mod mcp_subscriptions;
 pub mod media_retention;
