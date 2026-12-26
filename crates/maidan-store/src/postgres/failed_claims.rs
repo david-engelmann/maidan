@@ -1,10 +1,10 @@
 //! Claims of a task that come to nothing, in a row: counting them, and asking
-//! a person once there are [`MAX_FAILED_CLAIMS`]. The rule that stops such a
+//! a person once there are [`maidan_types::MAX_FAILED_CLAIMS`]. The rule that stops such a
 //! task being offered is [`crate::claimability::spent`].
 
 use maidan_types::{
     failed_claims_prompt, ApprovalGateKind, ChannelId, Event, MemberId, StoredEvent, ThreadId,
-    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON, MAX_FAILED_CLAIMS,
+    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON,
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -65,19 +65,24 @@ pub(crate) async fn forget_in_tx(
 }
 
 /// Refuse an explicit claim or assignment of a thread at the limit, asked
-/// about yet or not, and of one a person declined to offer again.
+/// about yet or not, and of one a person declined to offer again. A change of
+/// state forgets the failures but answers no gate, so one still waiting for a
+/// person refuses too.
 pub(crate) async fn refuse_claim(
     conn: &mut sqlx::PgConnection,
     thread_id: ThreadId,
 ) -> Result<(), StoreError> {
     let held: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM maidan_threads
-                        WHERE id = $1 AND failed_claims >= {MAX_FAILED_CLAIMS})
+        "SELECT EXISTS (SELECT 1 FROM maidan_threads cand
+                        WHERE cand.id = $1 AND ({} OR {}))
              OR EXISTS (SELECT 1 FROM maidan_thread_unclaimable
-                        WHERE thread_id = $1 AND reason = $2)"
+                        WHERE thread_id = $1 AND reason = $2)",
+        claimability::spent("$3"),
+        claimability::ASKED_ABOUT_FAILED_CLAIMS,
     ))
     .bind(thread_id.0)
     .bind(FAILED_CLAIMS_HELD_REASON)
+    .bind(crate::clock::db_now())
     .fetch_one(conn)
     .await?;
     if held {
