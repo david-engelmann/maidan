@@ -831,7 +831,8 @@ opening another thread on the same work: one ticket can get a hosted agent's
 draft and a laptop session's pull request at once. A ticket often has deliberate halves in
 two repositories (a pull request in a web app and one in its API), so the rule that stops
 two owners is per ticket **and** repository, and a workspace makes it a
-refusal.
+refusal. Two halves that each name their `repo` are never taken for duplicates
+of each other, so both can be claimed and reviewed at once.
 
 **The router stamps both attributes.** Every thread the router opens for a
 ticket carries `linear_issue` and `repo`:
