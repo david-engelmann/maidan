@@ -3512,17 +3512,17 @@ fn checks_past_the_page(commit: &serde_json::Value, read: &[GithubCheck]) -> Opt
     let rollup = commit.pointer("/statusCheckRollup")?;
     let more = rollup.pointer("/contexts/pageInfo/hasNextPage")? == true;
     let state = match rollup.pointer("/state").and_then(serde_json::Value::as_str) {
-        Some("SUCCESS") => GithubCheckState::Success,
-        Some("FAILURE" | "ERROR") => GithubCheckState::Failure,
+        Some("SUCCESS") => GithubCheckState::Passed,
+        Some("FAILURE" | "ERROR") => GithubCheckState::Failed,
         _ => GithubCheckState::Pending,
     };
     // A failure on the page has its own name, which says more than this.
-    let said = state == GithubCheckState::Failure
-        && read.iter().any(|c| c.state == GithubCheckState::Failure);
+    let said = state == GithubCheckState::Failed
+        && read.iter().any(|c| c.state == GithubCheckState::Failed);
     (more && !said).then(|| GithubCheck {
         name: "checks past the first 100".into(),
         state,
-        succeeded: state == GithubCheckState::Success,
+        succeeded: state == GithubCheckState::Passed,
         job_id: None,
     })
 }
@@ -3975,11 +3975,11 @@ mod tests {
             let last = checks.last().unwrap();
             (checks.len(), last.state, last.succeeded)
         };
-        use GithubCheckState::{Failure, Pending, Success};
-        assert_eq!(read(ran("SUCCESS"), false, "FAILURE"), (1, Success, true));
-        assert_eq!(read(ran("SUCCESS"), true, "SUCCESS"), (2, Success, true));
+        use GithubCheckState::{Failed, Passed, Pending};
+        assert_eq!(read(ran("SUCCESS"), false, "FAILURE"), (1, Passed, true));
+        assert_eq!(read(ran("SUCCESS"), true, "SUCCESS"), (2, Passed, true));
         assert_eq!(read(ran("SUCCESS"), true, "PENDING"), (2, Pending, false));
-        assert_eq!(read(ran("SUCCESS"), true, "FAILURE"), (2, Failure, false));
+        assert_eq!(read(ran("SUCCESS"), true, "FAILURE"), (2, Failed, false));
         assert_eq!(read(ran("SUCCESS"), true, "?"), (2, Pending, false));
         assert_eq!(read(ran("FAILURE"), true, "FAILURE").0, 1, "named already");
     }
