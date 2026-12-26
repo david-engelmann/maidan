@@ -120,7 +120,7 @@ pub(crate) async fn refuse_growth_past_stored_bytes(
 /// transaction. That transaction holds SQLite's write lock from its first
 /// statement (`begin_write`), so an archive cannot commit between this read
 /// and the insert.
-async fn refuse_post_in_tx(
+pub(super) async fn refuse_post_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     thread_id: ThreadId,
 ) -> Result<(), StoreError> {
@@ -280,7 +280,7 @@ pub async fn record_bridge_receipt(
 /// The insert, its `MessagePosted` event and the thread's activity clock, on
 /// a caller's transaction. `provenance` is `None` for every post but bridge
 /// ingress: no member's post reaches the origin columns.
-async fn insert_with_event_in_tx(
+pub(super) async fn insert_with_event_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     keys: &ContentKeyring,
     new: NewMessage,

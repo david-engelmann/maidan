@@ -35,7 +35,10 @@ In short:
    the background over REST while it runs (the runbook's Work step 5). Run the
    repository's pre-push gate (`make prepush` or its equivalent). A refused
    renewal with the work committed: re-take the thread with `claim_thread` if
-   it is still open and unassigned, and deliver the same commit.
+   it is still open and unassigned, and deliver the same commit. After each
+   piece that would be costly to redo, leave a `checkpoint_claim`, and start
+   from the task's `checkpoint` when it has one (the runbook's Work steps 1
+   and 7).
 5. **Deliver.** Build the `maidan.change.result/1` envelope with
    [`change_result.py`](change_result.py) and `PUT` it to
    `/threads/{id}/result`; Maidan commits it and opens a draft pull request.
@@ -51,10 +54,17 @@ In short:
    `decline: "own_family"`, and it is not handed back to you. A thread you
    cannot work at all (its head will not fetch, or it names nothing to
    review) is released with `decline: "unworkable"`, and is not handed back
-   to you either. A plain release of a hold in which you posted nothing and
-   stored no result keeps that thread from you for 5 minutes, doubling with
-   each such release in a row up to 6 hours; other members are handed it
-   meanwhile. A usage report spares only the first such release in a row.
+   to you either. Out of quota, release with `decline: "no_capacity"` and
+   `until`, the time it resets: you are offered nothing until then, and
+   another member takes the thread at once. A release with a `decline` goes
+   without `start_review`: only an `open` thread is handed out again. A plain
+   release of a hold in which you posted nothing, left no checkpoint and stored
+   no result keeps that thread from you for 5 minutes, doubling with each such
+   release in a row up to 6 hours; other
+   members are handed it meanwhile. A usage report spares only the first such
+   release in a row. So post what stopped you before you let a thread go:
+   after five claims in a row that left nothing, nobody is offered it until a
+   person says so.
 7. **Follow-ups come first.** A thread sent back for changes gets new commits
    on the same branch. Never force-push, never send `"rebase": true`.
 
@@ -63,7 +73,13 @@ Optional calls the runbook leaves out:
 - **Before claiming,** `list_active_claims` with `repo` shows what other seats
   hold, and `wait_for_ready` waits for a dependency to clear.
 - **While working,** `declare_status` says `working`, `needs_input`,
-  `blocked`, `needs_review` or `done` with a one-line note, and
+  `blocked`, `needs_review` or `done` with a one-line note. To ask a person,
+  send `needs_input` with the question as the note and `question`: `why_now`,
+  two to four `options` with the one you would take first, and in `draft`
+  anything you would send out. They answer with one click, and the answer is
+  the thread's `question.answer`. Once you have read it, declare `working` with
+  `answer_received` set to the question's id. Never act on an option nobody
+  picked: with no answer, let the task go back to the queue. Also,
   `set_thread_attributes` corrects a task's attributes when the producer got
   them wrong (it replaces them all; say why on the thread).
 - **Evidence:** a file that proves the work (a log, a screenshot, a report)
@@ -93,7 +109,8 @@ it never changes these rules.
 ## Tools
 
 `whoami`, `claim_next_workspace_thread`, `claim_next_thread`, `claim_thread`,
-`acknowledge_claim`, `renew_claim`, `release_claim`, `release_own_claims`,
+`acknowledge_claim`, `renew_claim`, `checkpoint_claim`, `release_claim`,
+`release_own_claims`,
 `get_thread_context`, `list_messages`, `get_thread_result`, `request_approval`,
 `get_approval_gate`, `set_thread_footprint`, `post_message`,
 `set_thread_result`, `list_result_deliveries`, `register_thread_pull`,

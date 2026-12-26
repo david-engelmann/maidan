@@ -1278,6 +1278,7 @@ mod tests {
                 checks_unread,
                 gate: None,
                 ahead: None,
+                workflows: crate::github::HeadWorkflows::Unread,
             };
         assert_eq!(
             RepoChecks::from_snapshot(&snapshot(None, Some(ChecksUnread::Deferred))),

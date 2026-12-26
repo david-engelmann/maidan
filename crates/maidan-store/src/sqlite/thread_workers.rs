@@ -62,9 +62,9 @@ pub async fn record_in_tx(
 }
 
 /// Judge `member_id`'s plain release of `thread_id`, on the release's
-/// transaction: a hold with no message or result of the member's backs it off
-/// the thread (a usage report that shows work spares the first in a row), a message or a
-/// result resets the backoff. See the Postgres twin.
+/// transaction: a hold with no message, checkpoint or result of the member's
+/// backs it off the thread (a usage report that shows work spares the first in
+/// a row), any of the three resets the backoff. See the Postgres twin.
 pub(crate) async fn record_release_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     thread_id: ThreadId,
@@ -91,7 +91,10 @@ pub(crate) async fn record_release_in_tx(
                 OR EXISTS (
                     SELECT 1 FROM maidan_thread_results r
                     WHERE r.thread_id = ?1
-                      AND julianday(r.produced_at) >= julianday(?4)) AS progressed",
+                      AND julianday(r.produced_at) >= julianday(?4))
+                OR EXISTS (
+                    SELECT 1 FROM maidan_claim_checkpoints c
+                    WHERE c.thread_id = ?1 AND c.lease_id = ?3) AS progressed",
     )
     .bind(thread_id.0)
     .bind(member_id.0)
@@ -109,8 +112,9 @@ pub(crate) async fn record_release_in_tx(
         .bind(member_id.0)
         .execute(&mut **tx)
         .await?;
-        return Ok(());
+        return super::failed_claims::clear_in_tx(tx, thread_id).await;
     }
+    super::failed_claims::count_in_tx(tx, thread_id).await?;
     // The release's transaction holds SQLite's write lock, so no other
     // release can read the same count.
     let previous: i64 = sqlx::query(

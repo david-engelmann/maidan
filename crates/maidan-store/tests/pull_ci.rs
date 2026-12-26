@@ -96,6 +96,7 @@ fn read(
         head_sha: head.into(),
         status,
         failing_jobs: failing.iter().map(|job| job.to_string()).collect(),
+        unproven: None,
         log_tail: (!failing.is_empty()).then(|| "error: test failed".to_string()),
         finished,
         merge_state: None,

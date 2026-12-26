@@ -414,6 +414,59 @@ async fn the_same_issue_under_another_title_is_linked(store: Arc<dyn Store>) {
     assert_eq!(fp(review).await, None);
 }
 
+/// One ticket with a change in each of two repositories is two tasks, even
+/// under one title: neither is linked to the other or held by it, open or in
+/// review. A thread for the same half, or one that names no repository, still
+/// is.
+async fn one_ticket_in_two_repositories_is_two_tasks(store: Arc<dyn Store>) {
+    let room = room(store.as_ref(), "two-halves", 2).await;
+    let half = |repo: Option<&str>| {
+        Some(TaskAttributes {
+            linear_issue: Some("ENG-6001".into()),
+            repo: repo.map(Into::into),
+            ..TaskAttributes::default()
+        })
+    };
+    let title = "ENG-6001 add the field";
+    let web = create(store.as_ref(), room.channel, title, half(Some("acme/web"))).await;
+    let api = create(store.as_ref(), room.channel, title, half(Some("acme/api"))).await;
+    let link = |id| {
+        let store = store.clone();
+        async move {
+            let found = store.get_task_fingerprint(id).await.unwrap().unwrap();
+            found.duplicate_of
+        }
+    };
+    assert_eq!(link(api).await, None);
+    store
+        .transition_thread(web, room.agents[0], maidan_fsm::ThreadAction::StartReview)
+        .await
+        .unwrap();
+    let claimed = store
+        .claim_next_thread(room.channel, room.agents[1], Some(600), None)
+        .await
+        .unwrap()
+        .expect("the other half is claimable while this one is in review");
+    assert_eq!(claimed.id, api);
+
+    let retitled = "Session: ENG-6001 add the field";
+    let again = create(
+        store.as_ref(),
+        room.channel,
+        retitled,
+        half(Some("acme/api")),
+    )
+    .await;
+    assert_eq!(link(again).await, Some(api));
+    let unnamed = create(store.as_ref(), room.channel, retitled, half(None)).await;
+    assert_eq!(link(unnamed).await, Some(web));
+    let left = store
+        .claim_next_thread(room.channel, room.agents[0], Some(600), None)
+        .await
+        .unwrap();
+    assert!(left.is_none(), "{left:?}");
+}
+
 /// A change thread whose issue already has another change thread in review
 /// is withheld from claim-next and counted unclaimable, until the other
 /// leaves review or someone clears the hold. A review thread for the issue,
@@ -740,6 +793,7 @@ on_both_backends!(
     a_cleared_or_orphaned_duplicate_is_claimable,
     the_same_issue_under_another_title_is_linked,
     a_change_whose_issue_is_in_review_is_withheld,
+    one_ticket_in_two_repositories_is_two_tasks,
     the_issue_hold_lifts_when_review_ends,
     an_assigned_duplicate_answers_a_claim_as_assigned,
     a_release_during_a_claim_never_lets_a_duplicate_be_claimed,

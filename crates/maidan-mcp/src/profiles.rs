@@ -31,6 +31,7 @@ pub enum Profile {
 pub const WORKER_TOOLS: &[&str] = &[
     "acknowledge_claim",
     "amend_plan",
+    "checkpoint_claim",
     "claim_next_thread",
     "claim_next_workspace_thread",
     "declare_status",

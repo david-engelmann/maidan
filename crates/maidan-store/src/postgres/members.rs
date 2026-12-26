@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use maidan_types::{Event, Member, MemberId, MemberKind, NewMember, StoredEvent, WorkspaceId};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -262,4 +262,66 @@ fn row_to_member(row: &sqlx::postgres::PgRow) -> Result<Member, StoreError> {
         updated_at: row.get::<DateTime<Utc>, _>("updated_at"),
         tombstoned_at: row.get::<Option<DateTime<Utc>>, _>("tombstoned_at"),
     })
+}
+
+/// Hold `member_id` out of `claim_next` until `until`, on the transaction of
+/// the release that said so ([`crate::claim_next::out_of_capacity`]). A time
+/// the member named replaces the one it had, so it can correct itself; the
+/// default for a release that named none never cuts a longer hold short, since
+/// a second run of the same member may know less than the first.
+pub(crate) async fn hold_for_capacity_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    member_id: MemberId,
+    until: Option<DateTime<Utc>>,
+) -> Result<(), StoreError> {
+    let default = Duration::seconds(maidan_types::NO_CAPACITY_DEFAULT_SECS);
+    sqlx::query(
+        "UPDATE maidan_members SET no_capacity_until = $2
+         WHERE id = $1 AND NOT ($3 AND no_capacity_until IS NOT NULL
+                                AND no_capacity_until > $2)",
+    )
+    .bind(member_id.0)
+    .bind(until.unwrap_or_else(|| crate::clock::db_now() + default))
+    .bind(until.is_none())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Lock `member_id`'s row before a transaction that may change its capacity
+/// hold locks a thread. SCIM deactivation updates the member and then
+/// releases its threads, so the other order can deadlock with it. A direct
+/// claim passes `held_only`: with no hold to end it takes no lock, and
+/// `false` tells it so.
+pub(crate) async fn lock_capacity_hold_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    member_id: MemberId,
+    held_only: bool,
+) -> Result<bool, StoreError> {
+    let locked = sqlx::query(
+        "SELECT 1 FROM maidan_members
+         WHERE id = $1 AND (NOT $2 OR no_capacity_until IS NOT NULL)
+         FOR NO KEY UPDATE",
+    )
+    .bind(member_id.0)
+    .bind(held_only)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(locked.is_some())
+}
+
+/// End `member_id`'s capacity hold, on the transaction of a direct claim it
+/// won: a member that takes work by name says it can work again.
+pub(crate) async fn end_capacity_hold_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    member_id: MemberId,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE maidan_members SET no_capacity_until = NULL
+         WHERE id = $1 AND no_capacity_until IS NOT NULL",
+    )
+    .bind(member_id.0)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

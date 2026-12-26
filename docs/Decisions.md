@@ -1361,7 +1361,8 @@ racing status changes, a sweep racing a heartbeat).
 **Why this:** tokio reads `cfg(loom)` too and then expects loom as its own
 dev-dependency, so the whole build breaks; `RUSTFLAGS` would also rebuild
 every dependency. Claims, the outbox and WIP checks are SQL transactions,
-which loom cannot model; `claim_state_machine` covers them. Code where each
+which loom cannot model; `claim_state_machine` covers claims one call at a
+time and `claim_histories` the calls of four sessions at once. Code where each
 operation runs under one mutex (MCP resource subscriptions) or holds no
 shared state (the event-stream watermark, counters) has no interleaving to
 check.

@@ -37,9 +37,9 @@
 //! A thread is not handed back to a member whose last plain release of it was
 //! empty ([`backed_off`]) until that release's hold runs out: a claimant that
 //! cannot work (its provider has no balance, say) and lets go without a
-//! message of its own or a result is otherwise handed the same thread at once,
-//! since the oldest work comes first and [`warm_for`] breaks ties toward the
-//! last holder. The hold doubles with each empty release in a row, from
+//! message of its own, a checkpoint or a result is otherwise handed the same
+//! thread at once, since the oldest work comes first and [`warm_for`] breaks
+//! ties toward the last holder. The hold doubles with each empty release in a row, from
 //! [`EMPTY_RELEASE_BACKOFF_SECS`] to [`EMPTY_RELEASE_BACKOFF_MAX_SECS`]; every
 //! other member is handed the thread meanwhile, and unlike a decline it
 //! expires, since a plain release may be transient. A usage report under the
@@ -47,6 +47,9 @@
 //! reports its usage and should get its thread back at once, but a seat that
 //! spends on a thread and lets go of it again with nothing to show (a model
 //! whose every tool call was refused, say) was re-handed it every few minutes.
+//! A member that released a claim saying it has no capacity is handed nothing
+//! at all until the time it named ([`out_of_capacity`]); everyone else is still
+//! handed the thread it let go of.
 //! A thread whose attributes name a `preferred_claimant` goes to that member
 //! first: until its `prefer_until`, no other member is handed it while that
 //! member may take it ([`preferred_elsewhere`]), and among work of equal aged
@@ -311,9 +314,10 @@ pub(crate) fn refuse_far_preference(
 }
 
 /// True when `member` may be handed `cand` at all, whoever else it is kept
-/// for: it has every skill the thread requires, is not frozen, is not of the
-/// model family that wrote the change a review reviews, has not declined it
-/// as its own family's, and is not [`backed_off`] from it at `clock`
+/// for: it has every skill the thread requires, is not frozen, is not
+/// [`out_of_capacity`], is not of the model family that wrote the change a
+/// review reviews, has not declined it, and is not [`backed_off`] from it at
+/// `clock`
 /// (compared by `later_than`, as [`ClaimSql`] spells both). `member` is any
 /// SQL naming a member id, so [`preferred_elsewhere`] asks it of the
 /// preferred claimant.
@@ -321,6 +325,7 @@ pub(crate) fn may_take(member: &str, clock: &str, later_than: &str) -> String {
     let refused = crate::review_family::refused_to(member);
     let declined = crate::review_family::declined_by(member);
     let backed_off = backed_off(member, clock, later_than);
+    let out_of_capacity = out_of_capacity(member, clock, later_than);
     format!(
         "(NOT EXISTS (
                SELECT 1 FROM maidan_thread_required_skills trs
@@ -334,8 +339,27 @@ pub(crate) fn may_take(member: &str, clock: &str, later_than: &str) -> String {
                SELECT 1 FROM maidan_member_freezes f WHERE f.member_id = {member}
            )
            AND NOT {refused}
+           AND NOT {out_of_capacity}
            AND NOT {declined}
            AND NOT {backed_off})"
+    )
+}
+
+/// True when `member` released a claim saying it has no capacity
+/// ([`maidan_types::ClaimDecline::NoCapacity`]) until a time still ahead of
+/// `clock`. It names no thread: a claimant whose quota ran out can work none
+/// of them, so handing it the next one only moves the same release along the
+/// queue. Read by `claim_next`, and by a queue count for that member as its
+/// claimer; a direct claim or assign is the caller's explicit choice, and the
+/// member's own direct claim ends the hold.
+pub(crate) fn out_of_capacity(member: &str, clock: &str, later_than: &str) -> String {
+    let still_out = later_than
+        .replace("{col}", "oc.no_capacity_until")
+        .replace("{t}", clock);
+    format!(
+        "EXISTS (SELECT 1 FROM maidan_members oc
+                 WHERE oc.id = {member} AND oc.no_capacity_until IS NOT NULL
+                   AND {still_out})"
     )
 }
 
@@ -369,9 +393,9 @@ pub(crate) fn empty_release_backoff_secs(empty_releases: i64) -> i64 {
 }
 
 /// The hold, in seconds, after the `empty_releases`-th release in a row whose
-/// hold showed no message of the member's own and no result; `used` when the
-/// member reported usage under that claim that shows work (tokens, turns or
-/// cost: a report of nothing is no usage). Usage takes one step off, so the
+/// hold showed no message of the member's own, no checkpoint and no result;
+/// `used` when the member reported usage under that claim that shows work
+/// (tokens, turns or cost: a report of nothing is no usage). Usage takes one step off, so the
 /// first such release in a row that reported usage holds nothing (a run that
 /// was stopped part way picks its thread up again), and the second holds as
 /// a first empty release does. `None` holds nothing.
@@ -386,10 +410,9 @@ pub(crate) fn release_hold_secs(empty_releases: i64, used: bool) -> Option<i64> 
 
 /// True when `member`'s last plain release of `cand` was empty and its hold
 /// has not run out at `clock`. An empty release is a plain `release_claim`
-/// (no decline) in whose hold the member posted no message of its own and
-/// stored no result; the release path sets `reclaim_after`
-/// ([`release_hold_secs`]) and a release that showed a message or a result
-/// clears it. A restart's release of every claim, a lapse, and a decline
+/// (no decline) in whose hold the member posted no message of its own, left no
+/// checkpoint and stored no result; the release path sets `reclaim_after`
+/// ([`release_hold_secs`]) and a release that showed one of them clears it. A restart's release of every claim, a lapse, and a decline
 /// leave it as it was. Only `claim_next` reads
 /// it, and a queue count read for that member as its claimer: everyone else
 /// is still handed the thread, and a direct claim or assign is the caller's
