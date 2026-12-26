@@ -12,65 +12,46 @@ use uuid::Uuid;
 use crate::error::StoreError;
 
 /// Every column of `a`, a row of `maidan_land_gate_advice`, with its outcome.
-/// `at` wraps a timestamp so two of them compare: SQLite holds them as text.
+/// SQLite holds a timestamp as the text one writer formats, which sorts as the
+/// instants do; `julianday` would round two of them to the same millisecond.
 ///
-/// A send-back wins over an approval, and ends the hand-off: a land-gate
-/// verdict recorded after it is about a later one. A review verdict counts on
-/// the task or on a review task under it, and only on the commit the answer
-/// was given for when both name one.
-pub(crate) fn select(at: fn(&str) -> String) -> String {
-    let answered = at("a.recorded_at");
-    // The review verdicts about the hand-off, on `v`.
-    let about_it = |v: &str| {
-        format!(
-            "({v}.thread_id = a.thread_id OR {v}.thread_id IN (
-                 SELECT rt.id FROM maidan_threads rt
-                 JOIN maidan_thread_attributes ra ON ra.thread_id = rt.id
-                 WHERE rt.parent_thread_id = a.thread_id AND ra.kind = 'review'))
-             AND {} >= {answered}
-             AND (a.head_sha IS NULL OR {v}.head_sha IS NULL OR LOWER({v}.head_sha) = a.head_sha)",
-            at(&format!("{v}.recorded_at"))
-        )
-    };
-    let review = about_it("v");
-    let sent_back = about_it("s");
-    let gated = at("g.recorded_at");
-    let sent_back_at = at("s.recorded_at");
-    format!(
-        "SELECT a.id, a.thread_id, a.provider, a.model, a.land, a.reasons, a.answers,
-                a.questions_sha256, a.packet_sha256, a.repo, a.pull_number, a.head_sha,
-                a.key_source, a.input_tokens, a.output_tokens, a.latency_ms,
-                a.asked_by, a.asked_actor_id, a.recorded_at,
-                rv.decision AS review, rv.recorded_at AS reviewed_at,
-                gv.status AS land_gate, gv.recorded_at AS land_gate_at,
-                p.merged_at, p.reverted_at,
-                COALESCE(
-                    (SELECT ci.status FROM maidan_pull_ci ci
-                     WHERE ci.workspace_id = a.workspace_id AND ci.repo = a.repo
-                       AND ci.pull_number = a.pull_number AND LOWER(ci.head_sha) = a.head_sha),
-                    (SELECT CASE WHEN n.kind = 'ci_failed' THEN 'failure' ELSE n.status END
-                     FROM maidan_thread_notices n
-                     WHERE n.thread_id = a.thread_id AND n.repo = a.repo
-                       AND n.pull_number = a.pull_number AND LOWER(n.head_sha) = a.head_sha
-                       AND n.kind IN ('ci_failed', 'checks_done')
-                     ORDER BY n.created_at DESC LIMIT 1)) AS ci
-         FROM maidan_land_gate_advice a
-         LEFT JOIN maidan_thread_review_verdicts rv ON rv.id = (
-             SELECT v.id FROM maidan_thread_review_verdicts v
-             WHERE {review}
-             ORDER BY CASE WHEN v.decision = 'request_changes' THEN 0 ELSE 1 END, v.id LIMIT 1)
-         LEFT JOIN maidan_thread_land_gate_verdicts gv ON gv.id = (
-             SELECT g.id FROM maidan_thread_land_gate_verdicts g
-             WHERE g.thread_id = a.thread_id AND {gated} >= {answered}
-               AND NOT EXISTS (
-                   SELECT 1 FROM maidan_thread_review_verdicts s
-                   WHERE {sent_back} AND s.decision = 'request_changes'
-                     AND {sent_back_at} < {gated})
-             ORDER BY g.id DESC LIMIT 1)
-         LEFT JOIN maidan_change_pulls p ON p.workspace_id = a.workspace_id
-              AND p.repo = a.repo AND p.pull_number = a.pull_number
-              AND LOWER(p.merged_head_sha) = a.head_sha"
-    )
+/// A review verdict counts on the task or on a review task under it, and only
+/// on the commit the answer was given for when both name one. A send-back wins
+/// over an approval. A `request_changes` on the task that did not send it back
+/// counts for nothing, as it did when it was given. The hand-off ends when the
+/// task is next sent back, on whatever commit: a land-gate verdict recorded
+/// after that is about a later one.
+pub(crate) fn select() -> &'static str {
+    "SELECT a.id, a.thread_id, a.provider, a.model, a.land, a.reasons, a.answers,
+            a.questions_sha256, a.packet_sha256, a.repo, a.pull_number, a.head_sha,
+            a.key_source, a.input_tokens, a.output_tokens, a.latency_ms,
+            a.asked_by, a.asked_actor_id, a.recorded_at, a.ci_status AS ci,
+            rv.decision AS review, rv.recorded_at AS reviewed_at,
+            gv.status AS land_gate, gv.recorded_at AS land_gate_at,
+            p.merged_at, p.reverted_at
+     FROM maidan_land_gate_advice a
+     LEFT JOIN maidan_thread_review_verdicts rv ON rv.id = (
+         SELECT v.id FROM maidan_thread_review_verdicts v
+         WHERE v.recorded_at >= a.recorded_at
+           AND (a.head_sha IS NULL OR v.head_sha IS NULL OR LOWER(v.head_sha) = a.head_sha)
+           AND ((v.thread_id = a.thread_id
+                 AND (v.sent_back OR v.decision <> 'request_changes'))
+                OR v.thread_id IN (
+                    SELECT rt.id FROM maidan_threads rt
+                    JOIN maidan_thread_attributes ra ON ra.thread_id = rt.id
+                    WHERE rt.parent_thread_id = a.thread_id AND ra.kind = 'review'))
+         ORDER BY CASE WHEN v.decision = 'request_changes' THEN 0 ELSE 1 END, v.id LIMIT 1)
+     LEFT JOIN maidan_thread_land_gate_verdicts gv ON gv.id = (
+         SELECT g.id FROM maidan_thread_land_gate_verdicts g
+         WHERE g.thread_id = a.thread_id AND g.recorded_at >= a.recorded_at
+           AND NOT EXISTS (
+               SELECT 1 FROM maidan_thread_review_verdicts s
+               WHERE s.thread_id = a.thread_id AND s.sent_back
+                 AND s.recorded_at >= a.recorded_at AND s.recorded_at < g.recorded_at)
+         ORDER BY g.id DESC LIMIT 1)
+     LEFT JOIN maidan_change_pulls p ON p.workspace_id = a.workspace_id
+          AND p.repo = a.repo AND p.pull_number = a.pull_number
+          AND LOWER(p.merged_head_sha) = a.head_sha"
 }
 
 /// A count as the database holds it.

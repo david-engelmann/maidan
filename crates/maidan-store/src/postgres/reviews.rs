@@ -352,11 +352,14 @@ async fn submit_review_on(
     .fetch_one(&mut **tx)
     .await?;
     let review = row_to_review(&row)?;
+    let sends_back = decision == ReviewDecision::RequestChanges
+        && sends_back_in_tx(tx, thread_id, reviewer_id, actor_id).await?;
     // The history keeps every verdict; the row above keeps only the latest.
     sqlx::query(
         "INSERT INTO maidan_thread_review_verdicts
-             (thread_id, reviewer_id, decision, note, actor_id, recorded_at, evidence_root, head_sha)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             (thread_id, reviewer_id, decision, note, actor_id, recorded_at, evidence_root, head_sha,
+              sent_back)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(thread_id.0)
     .bind(reviewer_id.0)
@@ -366,12 +369,11 @@ async fn submit_review_on(
     .bind(review.updated_at)
     .bind(evidence_root)
     .bind(head_sha.as_deref())
+    .bind(sends_back)
     .execute(&mut **tx)
     .await?;
     let mut reopened = None;
-    if decision == ReviewDecision::RequestChanges
-        && sends_back_in_tx(tx, thread_id, reviewer_id, actor_id).await?
-    {
+    if sends_back {
         let result = super::thread_transitions::transition_in_tx(
             tx,
             thread_id,

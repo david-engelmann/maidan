@@ -1142,8 +1142,7 @@ impl Backend {
         };
         let latency_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
         let answered = answers(self.provider, &response)?;
-        let ci = DeliveredCi::of(&checks);
-        let (land, reasons) = decide(&answered.probabilities, ci);
+        let (land, reasons) = decide(&answered.probabilities, &checks);
         let judgments: Vec<LandGateJudgment> = QUESTIONS
             .iter()
             .map(|question| {
@@ -1386,8 +1385,8 @@ impl LandGateAdvisor {
         let backend = self.chosen(store, workspace_id, request.provider).await?;
         // Read before the hand-off: a push while the model answers is about a
         // commit it was not asked about.
-        let head = advised_head(store, thread_id).await?;
         let checks = store.list_delivered_ci(thread_id).await?;
+        let head = advised_head(&checks);
         let hand_off = hand_off(store, thread_id).await?;
         if DeliveredCi::of(&checks) == DeliveredCi::Failed {
             return Ok(failed_checks(checks));
@@ -1401,7 +1400,7 @@ impl LandGateAdvisor {
         // Held under the key's owner too: an answer one key paid for is never
         // shown as another's, and a workspace that adds its key asks with it.
         let held_as = held_as(
-            workspace_id,
+            thread_id,
             backend.provider,
             &backend.model,
             &key,
@@ -1609,8 +1608,9 @@ fn answers(provider: AdvisorProvider, response: &Value) -> Result<Answered, Land
 /// made it red first.
 pub fn decide(
     p: &BTreeMap<&'static str, f64>,
-    checks: DeliveredCi,
+    delivered: &[CiEvidence],
 ) -> (LandColor, Vec<&'static str>) {
+    let checks = DeliveredCi::of(delivered);
     let of = |id: &str| p.get(id).copied().unwrap_or(0.5);
     let failing = of("unresolved_failure") >= YES_MIN;
     let other_work = of("done") <= NO_MAX && of("beyond_task") >= YES_MIN;
@@ -1647,18 +1647,17 @@ pub fn decide(
     {
         reasons.push("tests_not_reported");
     }
-    match checks {
-        DeliveredCi::Running => reasons.push("ci_running"),
-        DeliveredCi::Unproven(CiUnproven::WorkflowsDiffer) => {
-            reasons.push("ci_workflows_differ");
-        }
-        // A failure is said above. The rest say nothing against the work, and
-        // whether its tests passed is read from what the agent said, as where
-        // nothing is tracked.
-        DeliveredCi::Unproven(CiUnproven::NoActionsJob | CiUnproven::WorkflowsUnread)
-        | DeliveredCi::Unknown
-        | DeliveredCi::Verified
-        | DeliveredCi::Failed => {}
+    if checks == DeliveredCi::Running {
+        reasons.push("ci_running");
+    }
+    // Of any one pull request, whatever is said of the others. A failure is
+    // said above. The rest say nothing against the work, and whether its tests
+    // passed is read from what the agent said, as where nothing is tracked.
+    if delivered
+        .iter()
+        .any(|ci| ci.unproven == Some(CiUnproven::WorkflowsDiffer))
+    {
+        reasons.push("ci_workflows_differ");
     }
     let land = if checks_failed || failing || other_work {
         LandColor::Red
@@ -1777,21 +1776,18 @@ fn questions_sha256() -> String {
     hex::encode(hasher.finalize())
 }
 
-/// The commit the hand-off on `thread_id` stands at: the head of the pull
-/// request tracked on it that was read last, as a review verdict names it.
-async fn advised_head(
-    store: &dyn Store,
-    thread_id: ThreadId,
-) -> Result<Option<AdvisedHead>, LandGateAdvisorError> {
-    let read = store.list_thread_pull_ci(thread_id).await?;
-    Ok(read
-        .into_iter()
-        .max_by_key(|ci| ci.updated_at)
+/// The commit the advice is about: the head the checks it was given were read
+/// on. Of several pull requests, the newest.
+fn advised_head(checks: &[CiEvidence]) -> Option<AdvisedHead> {
+    checks
+        .iter()
+        .filter(|ci| !ci.head_sha.is_empty())
+        .max_by_key(|ci| ci.pull_number)
         .map(|ci| AdvisedHead {
-            repo: ci.repo,
+            repo: ci.repo.clone(),
             pull_number: ci.pull_number,
-            head_sha: ci.head_sha,
-        }))
+            head_sha: ci.head_sha.clone(),
+        })
 }
 
 /// A hand-off as read from the thread: what the task asks for, the result,
@@ -1966,11 +1962,11 @@ fn clip(text: &str, max_chars: usize) -> String {
     cut
 }
 
-/// What an answer is held under: the workspace, the provider, the model, the
+/// What an answer is held under: the task, the provider, the model, the
 /// key, the packet's bytes and the checks, so a changed result, a new message
 /// or a check that finishes asks again.
 fn held_as(
-    workspace_id: WorkspaceId,
+    thread_id: ThreadId,
     provider: AdvisorProvider,
     model: &str,
     key: &ResolvedKey,
@@ -1978,7 +1974,9 @@ fn held_as(
     checks: &[CiEvidence],
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(workspace_id.0.as_bytes());
+    // The task, though two may hand over the same words: an answer is kept in
+    // the history of the one it was given for.
+    hasher.update(thread_id.0.as_bytes());
     hasher.update(provider.id().as_bytes());
     hasher.update(b"\0");
     hasher.update(model.as_bytes());
@@ -2072,7 +2070,7 @@ mod tests {
 
     /// The rules where Maidan has read no checks.
     fn decide(p: &BTreeMap<&'static str, f64>) -> (LandColor, Vec<&'static str>) {
-        super::decide(p, DeliveredCi::Unknown)
+        super::decide(p, &[])
     }
 
     fn reading(question: &Question, answer: JudgmentAnswer, concern: bool) -> &'static str {
@@ -2407,7 +2405,7 @@ mod tests {
     #[test]
     fn checks_maidan_read_itself_stand_in_for_the_agents_word() {
         let silent = with(&[("tests_passed", 0.02)]);
-        let decide = |p: &_, ci: &[CiEvidence]| super::decide(p, DeliveredCi::of(ci));
+        use super::decide;
         let passed = checks(CiStatus::Success, None);
         assert_eq!(decide(&silent, &passed), (LandColor::Green, vec![]));
         assert_eq!(
@@ -2446,16 +2444,51 @@ mod tests {
             ),
             (LandColor::Amber, vec!["ci_workflows_differ"])
         );
+        // Nor does it matter what is known of another, or which comes first.
+        let edited = &checks(CiStatus::Success, Some(CiUnproven::WorkflowsDiffer))[0];
+        for other in [
+            &checks(CiStatus::Success, Some(CiUnproven::NoActionsJob))[0],
+            &checks(CiStatus::Success, None)[0],
+            &checks(CiStatus::Unreadable, None)[0],
+        ] {
+            for both in [[edited, other], [other, edited]] {
+                let both = both.map(Clone::clone);
+                assert_eq!(
+                    decide(&clear(), &both),
+                    (LandColor::Amber, vec!["ci_workflows_differ"]),
+                    "beside {other:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_advised_commit_is_one_the_checks_were_read_on() {
+        let mut read = checks(CiStatus::Success, None);
+        read.push(CiEvidence {
+            pull_number: 9,
+            head_sha: "b".repeat(40),
+            ..read[0].clone()
+        });
+        read.push(CiEvidence {
+            pull_number: 11,
+            head_sha: String::new(),
+            status: CiStatus::Unreadable,
+            ..read[0].clone()
+        });
+        let head = advised_head(&read).map(|h| (h.pull_number, h.head_sha));
+        assert_eq!(head, Some((9, "b".repeat(40))), "11 was never read");
+        assert!(advised_head(&read[2..]).is_none());
     }
 
     #[test]
     fn nothing_is_green_until_the_checks_end_and_a_failure_is_red() {
         assert_eq!(
-            super::decide(&clear(), DeliveredCi::Running),
+            super::decide(&clear(), &checks(CiStatus::Pending, None)),
             (LandColor::Amber, vec!["ci_running"])
         );
         assert_eq!(
-            super::decide(&clear(), DeliveredCi::Failed),
+            super::decide(&clear(), &checks(CiStatus::Failure, None)),
             (LandColor::Red, vec!["ci_failed"])
         );
         let advice = failed_checks(checks(CiStatus::Failure, None));

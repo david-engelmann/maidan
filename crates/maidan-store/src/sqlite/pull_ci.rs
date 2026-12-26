@@ -103,19 +103,21 @@ pub async fn list_for_thread(
     rows.iter().map(ci_from).collect()
 }
 
-/// The checks on each open pull request a thread delivers, as last read. One
-/// it only watches is somebody else's change.
+/// The checks on each open pull request a thread delivers, as last read, one
+/// never read as unreadable: it is part of what the task delivers, and nothing
+/// is known of it. One the thread only watches is somebody else's change.
 pub async fn delivered(
     db: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     thread_id: ThreadId,
 ) -> Result<Vec<CiEvidence>, StoreError> {
     sqlx::query(
-        "SELECT c.repo, c.pull_number, c.head_sha, c.status, c.failing_jobs, c.unproven
-         FROM maidan_pull_ci c
-         JOIN maidan_change_pulls p
-           ON p.repo = c.repo AND p.pull_number = c.pull_number AND p.workspace_id = c.workspace_id
+        "SELECT p.repo, p.pull_number, COALESCE(c.head_sha, '') AS head_sha,
+                COALESCE(c.status, 'unreadable') AS status, c.failing_jobs, c.unproven
+         FROM maidan_change_pulls p
+         LEFT JOIN maidan_pull_ci c
+           ON c.repo = p.repo AND c.pull_number = p.pull_number AND c.workspace_id = p.workspace_id
          WHERE p.thread_id = ?1 AND p.closed_at IS NULL AND NOT p.watch_only
-         ORDER BY c.repo, c.pull_number",
+         ORDER BY p.repo, p.pull_number",
     )
     .bind(thread_id.0)
     .fetch_all(db)
@@ -127,7 +129,10 @@ pub async fn delivered(
             pull_number: row.get("pull_number"),
             head_sha: row.get("head_sha"),
             status: status_from(row)?,
-            failing_jobs: row.get::<Json<Vec<String>>, _>("failing_jobs").0,
+            failing_jobs: row
+                .get::<Option<Json<Vec<String>>>, _>("failing_jobs")
+                .map(|jobs| jobs.0)
+                .unwrap_or_default(),
             unproven: unproven_from(row)?,
         })
     })
@@ -225,6 +230,19 @@ pub async fn record_with_events(
     .bind(new.head_ahead)
     .bind(said.as_ref().map(Json))
     .bind(new.unproven.map(CiUnproven::as_str))
+    .execute(&mut *tx)
+    .await?;
+    // Beside each answer about this commit too: the row above moves on with the
+    // next push, and the notices say only how a commit's checks first ended.
+    sqlx::query(
+        "UPDATE maidan_land_gate_advice SET ci_status = ?5
+         WHERE workspace_id = ?1 AND repo = ?2 AND pull_number = ?3 AND head_sha = LOWER(?4)",
+    )
+    .bind(new.workspace_id.0)
+    .bind(&repo)
+    .bind(new.pull_number)
+    .bind(&new.head_sha)
+    .bind(new.status.as_str())
     .execute(&mut *tx)
     .await?;
     // A push that moved the head dismisses approvals given to an earlier one.
