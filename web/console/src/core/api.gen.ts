@@ -176,7 +176,10 @@ export type JudgmentAnswer = "yes" | "no" | "unsettled";
 export type KindCensus = { channel_id?: null | ChannelId; counts: KindCount[]; thread_id?: null | ThreadId; total: number; workspace_id: WorkspaceId; };
 export type KindCount = { count: number; kind: EventKind; };
 export type LandColor = "green" | "amber" | "red";
-export type LandGateAdvice = { cached: boolean; judgments: LandGateJudgment[]; key_source: AdvisorKeySource; land: LandColor; latency_ms: number; model: string; provider: string; reasons: string[]; thresholds: LandGateAdviceThresholds; usage: LandGateAdviceUsage; };
+export type LandGateAdvice = { cached: boolean; id: number; judgments: LandGateJudgment[]; key_source: AdvisorKeySource; land: LandColor; latency_ms: number; model: string; provider: string; reasons: string[]; thresholds: LandGateAdviceThresholds; usage: LandGateAdviceUsage; };
+export type LandGateAdviceAnswer = { answer: string; concern: boolean; id: string; probability?: number | null; };
+export type LandGateAdviceOutcome = { ci?: null | CiStatus; land_gate?: null | LandGateStatus; land_gate_at?: string | null; merged_at?: string | null; reverted_at?: string | null; review?: null | ReviewDecision; reviewed_at?: string | null; };
+export type LandGateAdviceRecord = { answers: LandGateAdviceAnswer[]; asked_actor_id?: null | MemberId; asked_by?: null | MemberId; head_sha?: string | null; id: number; input_tokens: number; key_source: string; land: LandColor; latency_ms: number; model: string; outcome: LandGateAdviceOutcome; output_tokens: number; packet_sha256: string; provider: string; pull_number?: number | null; questions_sha256: string; reasons: string[]; recorded_at: string; repo?: string | null; thread_id: ThreadId; };
 export type LandGateAdviceRequest = { provider?: null | AdvisorProvider; refresh?: boolean; };
 export type LandGateAdviceThresholds = { no_max: number; yes_min: number; };
 export type LandGateAdviceUsage = { input_tokens: number; output_tokens: number; };
@@ -668,6 +671,7 @@ export type ApiRoute =
   | "GET /threads/{id}/fingerprint"
   | "GET /threads/{id}/footprint"
   | "GET /threads/{id}/land-gate"
+  | "GET /threads/{id}/land-gate/advice"
   | "GET /threads/{id}/land-gate/history"
   | "GET /threads/{id}/lineage"
   | "GET /threads/{id}/memory-blocks"
@@ -721,6 +725,7 @@ export type ApiRoute =
   | "GET /workspaces/{id}/export"
   | "GET /workspaces/{id}/handle"
   | "GET /workspaces/{id}/kind-census"
+  | "GET /workspaces/{id}/land-gate/advice"
   | "GET /workspaces/{id}/land-gate/advisor"
   | "GET /workspaces/{id}/legal-holds"
   | "GET /workspaces/{id}/legal-holds/preserved"

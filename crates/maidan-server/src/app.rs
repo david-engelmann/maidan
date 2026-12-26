@@ -1150,7 +1150,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/threads/{id}/land-gate/advice",
-            post(routes::advise_land_gate),
+            post(routes::advise_land_gate).merge(get(routes::list_land_gate_advice)),
+        )
+        .route(
+            "/workspaces/{id}/land-gate/advice",
+            get(routes::list_workspace_land_gate_advice),
         )
         .route(
             "/workspaces/{id}/land-gate/advisor",

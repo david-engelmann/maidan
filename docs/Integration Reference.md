@@ -1454,7 +1454,9 @@ are what the gate reads. `GET /threads/:id/reviews/history` (MCP
 delegate that acted where one did (`workspace:read`). A re-submitted review, a
 dismissal on send-back, or clearing the gate leaves earlier verdicts there.
 An approval-gate answer is final: the first answer wins, and later answers
-change nothing.
+change nothing. A decision model's advice is kept too:
+`GET /threads/:id/land-gate/advice` returns every answer with what became of
+the hand-off ([Decision models](Decision-Models.md#was-the-advice-right)).
 
 Two rules keep the `land_gate` skill meaningful. Granting it needs
 `channel:admin`, which `maidan.agent.worker` does not carry, so an agent cannot
