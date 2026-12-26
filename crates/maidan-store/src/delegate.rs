@@ -2908,8 +2908,10 @@ macro_rules! store_delegations {
                 after: i64,
                 limit: i64,
             ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
+                // The primary: the page reads who may open each thread, and a
+                // member removed from a channel stops seeing it at once.
                 land_gate_advice::for_workspace(
-                    self.read_pool(),
+                    self.pool(),
                     workspace_id,
                     readable_by,
                     after,

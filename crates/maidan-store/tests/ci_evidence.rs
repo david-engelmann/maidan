@@ -338,10 +338,16 @@ async fn only_what_the_task_delivers_is_its_evidence(store: &dyn Store) {
         .expect("a second pull request");
     let numbers = |ci: &[CiEvidence]| ci.iter().map(|c| c.pull_number).collect::<Vec<_>>();
     c.read(store, FIRST, CiStatus::Success).await;
-    c.read_pull(store, 8, SECOND, CiStatus::Pending, None).await;
     let handed = c.hand_over(store).await;
     assert_eq!(numbers(&handed.manifest.ci), [7, 8]);
-    assert_eq!(tier_of_the_checks(&handed), None, "one still runs");
+    assert_eq!(handed.manifest.ci[1].status, CiStatus::Unreadable);
+    assert_eq!(tier_of_the_checks(&handed), None, "nobody has read one yet");
+    c.read_pull(store, 8, SECOND, CiStatus::Pending, None).await;
+    assert_eq!(
+        tier_of_the_checks(&c.shown(store).await),
+        None,
+        "one still runs"
+    );
     c.read_pull(store, 8, SECOND, CiStatus::Success, None).await;
     assert_eq!(
         tier_of_the_checks(&c.shown(store).await),

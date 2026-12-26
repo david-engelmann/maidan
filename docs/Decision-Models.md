@@ -161,9 +161,10 @@ stays one row for the reviewer.
 | **Green** | `done` is yes; `unresolved_failure`, `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data` and `flags_risk` are all no; either `code_change` is no, `tests_passed` is yes, or the checks on the commit prove the tests passed; and no check is still running or passed under workflows other than the base branch's |
 | **Amber** | everything else |
 
-**The checks on the commit go before what the agent said.** When the task has
-an open pull request that Maidan tracks, it already reads that pull request's
-checks from GitHub, for the exact commit. The rules use that reading:
+**The checks on the commit go before what the agent said.** When the task
+delivers an open pull request, Maidan already reads its checks from GitHub, for
+the exact commit, and the rules use that reading. A pull request the task only
+watches does not count.
 
 - A failed check is red. No model is asked, no key is needed and no call is
   paid for: the answer has provider `maidan` and no judgments, and it is not
@@ -260,8 +261,8 @@ is shown as the no, 99% sure.
 An answer is held for fifteen minutes under the exact packet it was given
 for and the key that paid for it, so a sheet opened twice asks once; a
 changed result, a new message from the agent or a check that finishes asks again, and
-`{"refresh": true}` always does. An answer shown again this way has the same
-`id`.
+`{"refresh": true}` always does. A held answer keeps its `id`; one asked for
+again is a new answer with a new `id`.
 
 | Status | Meaning |
 |---|---|

@@ -3150,7 +3150,7 @@ timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERG
 __typename ... on RemovedFromMergeQueueEvent { reason } } } \
 commits(last: 1) { nodes { commit { oid \
 workflows: file(path: \".github/workflows\") { oid } actions: file(path: \".github/actions\") { oid } \
-statusCheckRollup { contexts(first: 100) { nodes { \
+statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { \
 __typename \
 ... on CheckRun { name status conclusion databaseId checkSuite { app { slug } } } \
 ... on StatusContext { context state } \
@@ -3243,13 +3243,15 @@ pub(crate) fn snapshot_from(value: &serde_json::Value) -> Result<GithubPullSnaps
                 .is_some_and(|oid| oid.eq_ignore_ascii_case(&brief.head_sha))
         })
         .map(|commit| {
-            commit
+            let mut checks: Vec<GithubCheck> = commit
                 .pointer("/statusCheckRollup/contexts/nodes")
                 .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(check_from)
-                .collect()
+                .collect();
+            checks.extend(checks_past_the_page(commit, &checks));
+            checks
         });
     let text_list = |pointer: &str| {
         pull.pointer(pointer)
@@ -3501,6 +3503,28 @@ fn rollup_denied(value: &serde_json::Value) -> Option<String> {
                     .unwrap_or_default(),
             )
         })
+}
+
+/// The contexts past the hundred the read asks for, as one check that stands
+/// where GitHub says all of them together do. Without it, a hundred that
+/// passed would speak for one further on that failed or still runs.
+fn checks_past_the_page(commit: &serde_json::Value, read: &[GithubCheck]) -> Option<GithubCheck> {
+    let rollup = commit.pointer("/statusCheckRollup")?;
+    let more = rollup.pointer("/contexts/pageInfo/hasNextPage")? == true;
+    let state = match rollup.pointer("/state").and_then(serde_json::Value::as_str) {
+        Some("SUCCESS") => GithubCheckState::Success,
+        Some("FAILURE" | "ERROR") => GithubCheckState::Failure,
+        _ => GithubCheckState::Pending,
+    };
+    // A failure on the page has its own name, which says more than this.
+    let said = state == GithubCheckState::Failure
+        && read.iter().any(|c| c.state == GithubCheckState::Failure);
+    (more && !said).then(|| GithubCheck {
+        name: "checks past the first 100".into(),
+        state,
+        succeeded: state == GithubCheckState::Success,
+        job_id: None,
+    })
 }
 
 /// One `statusCheckRollup` context as a check, or `None` for a node this
@@ -3933,6 +3957,31 @@ mod tests {
                 ("ci/new", GithubCheckState::Pending, None),
             ]
         );
+    }
+
+    #[test]
+    fn checks_past_the_first_hundred_speak_through_the_rollups_state() {
+        let ran = |conclusion: &str| {
+            serde_json::json!([{"__typename": "CheckRun", "name": "lint",
+                "status": "COMPLETED", "conclusion": conclusion}])
+        };
+        let read = |page: serde_json::Value, more: bool, state: &str| {
+            let mut answer = snapshot_answer("abc", "abc", page);
+            let rollup = "/data/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup";
+            let rollup = answer.pointer_mut(rollup).unwrap();
+            rollup["state"] = state.into();
+            rollup["contexts"]["pageInfo"] = serde_json::json!({"hasNextPage": more});
+            let checks = snapshot_from(&answer).unwrap().checks.unwrap();
+            let last = checks.last().unwrap();
+            (checks.len(), last.state, last.succeeded)
+        };
+        use GithubCheckState::{Failure, Pending, Success};
+        assert_eq!(read(ran("SUCCESS"), false, "FAILURE"), (1, Success, true));
+        assert_eq!(read(ran("SUCCESS"), true, "SUCCESS"), (2, Success, true));
+        assert_eq!(read(ran("SUCCESS"), true, "PENDING"), (2, Pending, false));
+        assert_eq!(read(ran("SUCCESS"), true, "FAILURE"), (2, Failure, false));
+        assert_eq!(read(ran("SUCCESS"), true, "?"), (2, Pending, false));
+        assert_eq!(read(ran("FAILURE"), true, "FAILURE").0, 1, "named already");
     }
 
     #[test]

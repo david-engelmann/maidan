@@ -239,13 +239,18 @@ async fn a_send_back_ends_the_hand_off(store: &dyn Store) {
     assert_eq!(outcome.land_gate, Some(LandGateStatus::Pass));
     assert!(outcome.reviewed_at.is_some() && outcome.land_gate_at.is_some());
 
-    review(
-        store,
-        thread,
-        r.second_reviewer,
-        ReviewDecision::RequestChanges,
-    )
-    .await;
+    // A no on a task that is not in review sends nothing back.
+    let no = ReviewDecision::RequestChanges;
+    review(store, thread, r.second_reviewer, no).await;
+    let outcome = kept(store, thread).await.remove(0).outcome;
+    assert_eq!(
+        outcome.review,
+        Some(ReviewDecision::Approve),
+        "a no that sent nothing back is not a send-back"
+    );
+
+    hand_over(store, &r, thread).await;
+    review(store, thread, r.second_reviewer, no).await;
     store
         .record_land_gate_advice(advice(&r, thread, LandColor::Amber, None))
         .await
@@ -264,6 +269,51 @@ async fn a_send_back_ends_the_hand_off(store: &dyn Store) {
     assert_eq!(
         (rows[1].outcome.review, rows[1].outcome.land_gate),
         (Some(ReviewDecision::Approve), Some(LandGateStatus::Fail))
+    );
+}
+
+/// Put the task in review, where a no sends it back.
+async fn hand_over(store: &dyn Store, r: &Room, thread: ThreadId) {
+    store
+        .transition_thread(thread, r.owner, maidan_fsm::ThreadAction::StartReview)
+        .await
+        .expect("in review");
+}
+
+/// The hand-off ends when the task is sent back, on whatever commit that was:
+/// a gate that passes after it is not about the answer given before.
+async fn a_send_back_on_a_later_commit_ends_the_hand_off_too(store: &dyn Store) {
+    let r = room(store, "later commit").await;
+    let thread = task(store, &r, r.channel, "later commit").await;
+    store
+        .register_change_pull(r.ws, thread, REPO, 7, None)
+        .await
+        .expect("track");
+    for head in [FIRST, SECOND] {
+        store
+            .record_pull_ci(read(r.ws, head, CiStatus::Success))
+            .await
+            .expect("read");
+        store
+            .record_land_gate_advice(advice(&r, thread, LandColor::Green, Some(head)))
+            .await
+            .expect("record");
+    }
+    hand_over(store, &r, thread).await;
+    review(store, thread, r.reviewer, ReviewDecision::RequestChanges).await;
+    store
+        .set_land_gate_pointer(thread, r.checker, LandGateStatus::Fail, None, None)
+        .await
+        .expect("fail");
+    let of: Vec<_> = kept(store, thread)
+        .await
+        .iter()
+        .map(|a| (a.outcome.review, a.outcome.land_gate))
+        .collect();
+    assert_eq!(
+        of,
+        [(None, None), (Some(ReviewDecision::RequestChanges), None)],
+        "the no is about the second commit, and it ended the hand-off of both"
     );
 }
 
@@ -320,6 +370,10 @@ async fn an_answer_is_read_against_its_own_commit(store: &dyn Store) {
         .await
         .expect("read");
     store
+        .record_pull_ci(read(r.ws, FIRST, CiStatus::Success))
+        .await
+        .expect("a rerun");
+    store
         .record_pull_ci(read(r.ws, SECOND, CiStatus::Success))
         .await
         .expect("a push");
@@ -337,10 +391,10 @@ async fn an_answer_is_read_against_its_own_commit(store: &dyn Store) {
     assert_eq!(
         rows[0].outcome,
         LandGateAdviceOutcome {
-            ci: Some(CiStatus::Failure),
+            ci: Some(CiStatus::Success),
             ..Default::default()
         },
-        "the first commit failed its checks, and the approval and the merge are the second's"
+        "the first commit passed when its checks ran again, and the approval and the merge are the second's"
     );
     let of_second = &rows[1].outcome;
     assert_eq!(of_second.ci, Some(CiStatus::Success));
@@ -438,6 +492,7 @@ async fn it_is_exported_and_erased_with_the_workspace(store: &dyn Store) {
 async fn run_suite(store: &dyn Store) {
     an_answer_is_kept_as_it_was_given(store).await;
     a_send_back_ends_the_hand_off(store).await;
+    a_send_back_on_a_later_commit_ends_the_hand_off_too(store).await;
     an_answer_is_read_against_its_own_commit(store).await;
     a_reader_sees_only_answers_on_threads_they_can_open(store).await;
     it_is_exported_and_erased_with_the_workspace(store).await;
