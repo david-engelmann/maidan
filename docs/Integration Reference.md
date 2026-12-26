@@ -1199,8 +1199,9 @@ first and last report times. `since` (inclusive) and `until` (exclusive) are
 optional RFC 3339 bounds on when a report was accepted; `limit` is 1 to 1000
 seats (default 100), and `truncated` says more seats spent in the window.
 Metrics never carry a member id as a label, so per-seat cost comes from this
-read, or from the `maidan.thread` trace spans, which carry `member_id` and
-`thread_id` (one trace per thread).
+read. How long each seat held each task is in the traces instead: a
+`maidan.claim` span carries `maidan.member_id` and `maidan.thread_id`
+([Production](Production.md#traces-and-logs)).
 
 Keep `usage_report_id` stable across a transport retry. The exact same request
 returns its original ledger outcome without charging or emitting again; reuse

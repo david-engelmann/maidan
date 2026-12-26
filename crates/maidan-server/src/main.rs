@@ -1049,6 +1049,11 @@ async fn serve(from_files: Vec<&'static str>) -> anyhow::Result<()> {
         });
     }
 
+    // Each ended claim as one trace span, only where traces are exported.
+    if let Some(spans) = obs_guard.claim_spans() {
+        tokio::spawn(maidan_server::claim_spans::run(state.clone(), spans));
+    }
+
     // Usage meters: requests and MCP calls are counted in memory and flushed
     // to the daily rollup every minute, and
     // once more below after the listener closes.

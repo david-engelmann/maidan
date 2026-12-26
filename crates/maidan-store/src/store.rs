@@ -3494,6 +3494,16 @@ pub trait AssignmentStore: Send + Sync {
         thread_id: ThreadId,
     ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError>;
 
+    /// Take up to `limit` claims that ended at or after `ended_since` and whose
+    /// trace span nobody has sent yet, oldest first, marking each one sent.
+    /// Replicas split them. A caller that dies before sending loses that span:
+    /// a trace may miss a claim, but never shows one twice.
+    async fn take_untraced_claims(
+        &self,
+        ended_since: chrono::DateTime<chrono::Utc>,
+        limit: i64,
+    ) -> Result<Vec<maidan_types::EndedClaim>, StoreError>;
+
     /// Release a claim (graceful handoff): the current holder returns the
     /// thread to the queue immediately (e.g. a clean shutdown) rather than
     /// letting the lease lapse. Fenced by `(member_id, lease_id)` under a live

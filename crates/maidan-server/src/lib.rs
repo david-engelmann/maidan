@@ -28,6 +28,7 @@ pub mod change_patch;
 pub mod change_sweep;
 pub mod ci_watch;
 pub mod claim_reaper;
+pub mod claim_spans;
 pub mod compression;
 pub mod config;
 pub mod connections;
