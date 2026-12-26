@@ -281,6 +281,9 @@ mod lag_resume;
 #[path = "../land_gate.rs"]
 mod land_gate;
 
+#[path = "../land_gate_advice.rs"]
+mod land_gate_advice;
+
 #[path = "../land_gate_gate.rs"]
 mod land_gate_gate;
 

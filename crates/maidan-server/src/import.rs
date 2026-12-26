@@ -230,6 +230,7 @@ mod tests {
             message_edits: b.message_edits.clone(),
             pins: b.pins.clone(),
             references: b.references.clone(),
+            land_gate_advice: Vec::new(),
         };
         let flat = flatten(export);
         assert_eq!(flat.channels.len(), 1);

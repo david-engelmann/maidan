@@ -88,7 +88,6 @@ pub const REACHABLE_PAST_CUTOFF: &[&str] = &["get_credits", "top_up_credits"];
 /// Exporting a workspace and resolving a secret are reads that are
 /// deliberately absent — who took the data is part of the record.
 pub const READ_ONLY_TOOLS: &[&str] = &[
-    "advise_land_gate",
     "catch_up_events",
     "find_thread",
     "find_threads",

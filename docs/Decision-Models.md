@@ -207,6 +207,7 @@ curl -X POST "$MAIDAN/threads/$THREAD/land-gate/advice" \
 
 ```json
 {
+  "id": 41,
   "provider": "typesafe",
   "model": "jev-1.14.0",
   "land": "amber",
@@ -234,7 +235,8 @@ is shown as the no, 99% sure.
 An answer is held for fifteen minutes under the exact packet it was given
 for and the key that paid for it, so a sheet opened twice asks once; a
 changed result or a new message from the agent asks again, and
-`{"refresh": true}` always does.
+`{"refresh": true}` always does. An answer shown again this way has the same
+`id`.
 
 | Status | Meaning |
 |---|---|
@@ -247,6 +249,74 @@ In the console, a task under **Needs review** shows the advice on its sheet:
 for red, the reasons in words, and the ten judgments one click away. The
 words say what the model read, not what to do, and the panel says it approves
 and blocks nothing.
+
+## Was the advice right?
+
+Every answer is kept beside the task, with what became of the hand-off it was
+given for:
+
+```sh
+# One task's answers, oldest first.
+curl "$MAIDAN/threads/$THREAD/land-gate/advice" -H "authorization: Bearer $TOKEN"
+# A workspace's, on the tasks this token may read. The last id is the next `after`.
+curl "$MAIDAN/workspaces/$WS/land-gate/advice?after=0&limit=500" -H "authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "id": 41,
+  "thread_id": "01a2b0a3-39f4-725a-873e-f37fe05deeee",
+  "provider": "typesafe",
+  "model": "jev-1.14.0",
+  "land": "green",
+  "reasons": [],
+  "answers": [{ "id": "done", "probability": 0.94, "answer": "yes", "concern": false }],
+  "questions_sha256": "…",
+  "packet_sha256": "…",
+  "repo": "example/app",
+  "pull_number": 7,
+  "head_sha": "…",
+  "asked_by": "…",
+  "recorded_at": "2026-12-25T18:04:11Z",
+  "outcome": {
+    "review": "approve", "reviewed_at": "2026-12-25T18:20:40Z",
+    "ci": "success",
+    "merged_at": "2026-12-25T18:31:02Z",
+    "reverted_at": "2026-12-27T09:12:55Z"
+  }
+}
+```
+
+| In `outcome` | It means |
+|---|---|
+| `review` | `request_changes` when a reviewer sent the hand-off back after the answer, else `approve` once one approved it |
+| `land_gate` | The last land-gate verdict after the answer and before the task was next sent back |
+| `ci` | How the checks on `head_sha` stood when Maidan last read them |
+| `merged_at`, `reverted_at` | Set only when `head_sha` is the commit that merged |
+
+A part that has not happened is left out. The outcome is read from the records
+each time, so an answer from last week shows a revert from this morning. An
+answer about one commit is never credited with what happened to another. A
+task with no tracked pull request has no commit to compare, so only the
+verdicts are read, up to the next send-back.
+
+`questions_sha256` changes when a question is reworded, and `packet_sha256`
+names the exact hand-off the model read, so answers to different questions
+are not counted together and repeated answers to one hand-off can be compared.
+The hand-off's own text is not kept here. This counts the greens a reviewer
+sent back, by provider:
+
+```sh
+curl -s "$MAIDAN/workspaces/$WS/land-gate/advice?limit=500" -H "authorization: Bearer $TOKEN" |
+  jq 'map(select(.land == "green" and .outcome.review)) | group_by(.provider)[]
+      | {provider: .[0].provider, green: length,
+         sent_back: map(select(.outcome.review == "request_changes")) | length}'
+```
+
+Reading them needs `workspace:read`, whether or not the instance still offers
+advice. They go when the task or its workspace is erased, and a workspace
+export carries them. An import does not bring them back: they record what this
+instance asked.
 
 ## Keys
 

@@ -302,6 +302,7 @@ async fn models(headers: HeaderMap) -> (StatusCode, Json<Value>) {
 struct World {
     addr: SocketAddr,
     store: Arc<dyn Store>,
+    pool: sqlx::SqlitePool,
     provider: Arc<Provider>,
 }
 
@@ -367,7 +368,8 @@ async fn spawn_keyed(
         .unwrap();
     run_sqlite_migrations(&pool).await.unwrap();
     let store: Arc<dyn Store> = Arc::new(SqliteStore::for_tests(pool.clone()));
-    let search: Arc<dyn maidan_search::Search> = Arc::new(maidan_search::SqliteSearch::new(pool));
+    let search: Arc<dyn maidan_search::Search> =
+        Arc::new(maidan_search::SqliteSearch::new(pool.clone()));
     let dir = tempfile::tempdir().unwrap();
     let artifacts = Arc::new(LocalFsStore::new(dir.path()));
     let bus = Arc::new(maidan_bus::InMemoryBus::new());
@@ -392,6 +394,7 @@ async fn spawn_keyed(
     World {
         addr,
         store,
+        pool,
         provider,
     }
 }
@@ -1071,6 +1074,142 @@ async fn a_provider_failure_fails_the_advice_and_leaves_the_gate_alone() {
         .as_str()
         .unwrap()
         .contains("authoritative gate is unchanged"));
+    gate_is_untouched(&world, thread).await;
+    let kept = world.store.list_land_gate_advice(thread).await.unwrap();
+    assert!(kept.is_empty(), "no answer, nothing kept: {kept:?}");
+}
+
+/// An answer nobody could read back later is not one to act on now.
+#[tokio::test]
+async fn an_answer_that_cannot_be_kept_is_not_shown() {
+    let world = spawn(Some(Some(INSTANCE_KEY))).await;
+    let (thread, tenant) = handed_off(&world, "unkept").await;
+    sqlx::raw_sql(
+        "CREATE TRIGGER refuse BEFORE INSERT ON maidan_land_gate_advice
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    )
+    .execute(&world.pool)
+    .await
+    .unwrap();
+    let ask = || {
+        tenant
+            .client()
+            .post(world.advice_url(thread))
+            .json(&json!({}))
+            .send()
+    };
+    let refused = ask().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(refused.json::<Value>().await.unwrap()["land"], Value::Null);
+
+    // Nor is it held in memory, to be shown once the store recovers.
+    sqlx::raw_sql("DROP TRIGGER refuse")
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    let kept: Value = ask().await.unwrap().json().await.unwrap();
+    assert_eq!(kept["cached"], false, "{kept}");
+    assert_eq!(world.asked().len(), 2);
+    gate_is_untouched(&world, thread).await;
+}
+
+/// Every answer the model gave is kept, over REST and MCP alike, with who
+/// asked. One shown again from memory is the same answer, not another.
+#[tokio::test]
+async fn every_answer_is_kept_and_read_back_by_whoever_can_read_the_task() {
+    let world = spawn(Some(Some(INSTANCE_KEY))).await;
+    let (thread, tenant) = handed_off(&world, "kept").await;
+    let reviewer = tenant
+        .member(world.store.as_ref(), "reviewer", MemberKind::Human)
+        .await;
+    let ask = |body: Value| {
+        let request = reviewer.client().post(world.advice_url(thread)).json(&body);
+        async move {
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            response.json::<Value>().await.unwrap()
+        }
+    };
+    let first = ask(json!({})).await;
+    let again = ask(json!({})).await;
+    assert_eq!(again["cached"], true);
+    assert_eq!(again["id"], first["id"], "the same answer");
+    let fresh = ask(json!({ "refresh": true })).await;
+    assert_ne!(fresh["id"], first["id"]);
+    let answer: Value = tenant
+        .client()
+        .post(world.url("/mcp"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "advise_land_gate",
+                        "arguments": { "thread_id": thread.0, "refresh": true } },
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(answer["result"]["isError"], json!(false), "{answer}");
+
+    let workspace = world.url(&format!(
+        "/workspaces/{}/land-gate/advice",
+        tenant.workspace_id.0
+    ));
+    let get = |client: reqwest::Client, url: String| async move {
+        let response = client.get(url).send().await.unwrap();
+        (
+            response.status(),
+            response.json::<Value>().await.unwrap_or_default(),
+        )
+    };
+    let (status, kept) = get(reviewer.client(), world.advice_url(thread)).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = kept.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{kept}");
+    assert_eq!(rows[0]["id"], first["id"]);
+    assert_eq!(rows[1]["id"], fresh["id"]);
+    assert_eq!(rows[0]["asked_by"], json!(reviewer.member_id));
+    assert_eq!(rows[2]["asked_by"], json!(tenant.admin_id));
+    for row in rows {
+        assert_eq!(row["provider"], first["provider"]);
+        assert_eq!(row["model"], first["model"]);
+        assert_eq!(row["land"], first["land"]);
+        assert_eq!(row["answers"].as_array().unwrap().len(), 10);
+        assert_eq!(row["packet_sha256"], rows[0]["packet_sha256"]);
+        assert_eq!(row["outcome"], json!({}));
+    }
+    assert_eq!(rows[0]["answers"][0]["id"], first["judgments"][0]["id"]);
+    assert_eq!(
+        rows[0]["answers"][0]["probability"],
+        first["judgments"][0]["probability"]
+    );
+    let text = kept.to_string();
+    for said in [
+        "Rate-limit the public API",
+        "token-bucket",
+        "The limiter is in",
+    ] {
+        assert!(
+            !text.contains(said),
+            "the hand-off itself is not kept: {said}"
+        );
+    }
+    let (status, page) = get(
+        reviewer.client(),
+        format!("{workspace}?after={}&limit=1", rows[0]["id"]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page.as_array().unwrap().as_slice(), &rows[1..2]);
+
+    let (_, stranger) = handed_off(&world, "stranger").await;
+    let (status, _) = get(stranger.client(), world.advice_url(thread)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = get(stranger.client(), workspace).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     gate_is_untouched(&world, thread).await;
 }
 
