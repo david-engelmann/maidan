@@ -9,10 +9,6 @@ use crate::error::StoreError;
 use crate::land_gate_advice::{count, select, Stored};
 use crate::thread_access::readable_thread;
 
-fn at(column: &str) -> String {
-    column.to_string()
-}
-
 fn row_to_record(row: &sqlx::postgres::PgRow) -> Result<LandGateAdviceRecord, StoreError> {
     Stored {
         id: row.get("id"),
@@ -52,8 +48,11 @@ pub async fn record(pool: &PgPool, new: &NewLandGateAdvice) -> Result<i64, Store
         "INSERT INTO maidan_land_gate_advice
              (workspace_id, thread_id, asked_by, asked_actor_id, provider, model, land, reasons,
               answers, questions_sha256, packet_sha256, repo, pull_number, head_sha, key_source,
-              input_tokens, output_tokens, latency_ms)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, LOWER($14), $15, $16, $17, $18)
+              input_tokens, output_tokens, latency_ms, ci_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, LOWER($14), $15, $16, $17, $18,
+                 (SELECT ci.status FROM maidan_pull_ci ci
+                  WHERE ci.workspace_id = $1 AND ci.repo = $12 AND ci.pull_number = $13
+                    AND LOWER(ci.head_sha) = LOWER($14)))
          RETURNING id",
     )
     .bind(new.workspace_id.0)
@@ -86,7 +85,7 @@ pub async fn for_thread(
 ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
     let rows = sqlx::query(&format!(
         "{} WHERE a.thread_id = $1 ORDER BY a.id",
-        select(at)
+        select()
     ))
     .bind(thread_id.0)
     .fetch_all(pool)
@@ -106,7 +105,7 @@ pub async fn for_workspace(
     let readable = readable_thread("a.thread_id", "$1", "$2::uuid", "$3");
     let rows = sqlx::query(&format!(
         "{} WHERE a.workspace_id = $1 AND a.id > $4 AND {readable} ORDER BY a.id LIMIT $5",
-        select(at)
+        select()
     ))
     .bind(workspace_id.0)
     .bind(readable_by.0)
