@@ -12,6 +12,9 @@
 //! The advisor stays outside the authoritative land-gate write path: a caller
 //! asks for advice, reads it, and a qualified verifier still records the gate
 //! pointer. A provider failure fails the advice call and nothing else.
+//!
+//! Every answer is kept ([`maidan_types::LandGateAdviceRecord`]), so what the
+//! model said can be read beside what became of the hand-off.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -20,7 +23,9 @@ use std::{
 };
 
 use maidan_store::Store;
-use maidan_types::{LandColor, ThreadId, WorkspaceId};
+use maidan_types::{
+    AdvisedHead, LandColor, LandGateAdviceAnswer, NewLandGateAdvice, ThreadId, WorkspaceId,
+};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -469,6 +474,15 @@ pub enum JudgmentAnswer {
 }
 
 impl JudgmentAnswer {
+    /// The name the API and stored advice use.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::No => "no",
+            Self::Unsettled => "unsettled",
+        }
+    }
+
     /// Where this answer's statement sits in a question's `reads`.
     fn index(self) -> usize {
         match self {
@@ -522,8 +536,20 @@ pub enum AdvisorKeySource {
     Instance,
 }
 
+impl AdvisorKeySource {
+    /// The name the API and stored advice use.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::Instance => "instance",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LandGateAdvice {
+    /// Where this answer is kept: its id in `GET /threads/{id}/land-gate/advice`.
+    pub id: i64,
     pub provider: String,
     pub model: String,
     /// The advice: green when every judgment is settled and clear, red when
@@ -758,6 +784,15 @@ impl Settings {
 struct ResolvedKey {
     value: String,
     source: AdvisorKeySource,
+}
+
+/// What a provider was asked and answered, before it is kept.
+struct Asked {
+    /// The advice without its id, which it has once it is kept.
+    advice: LandGateAdvice,
+    /// Every question's answer, with the declined ones told apart: the advice
+    /// reads those as an even chance.
+    answers: Vec<LandGateAdviceAnswer>,
 }
 
 struct Held {
@@ -1030,7 +1065,7 @@ impl Backend {
         state: &Value,
         key: &ResolvedKey,
         timeout: Duration,
-    ) -> Result<LandGateAdvice, LandGateAdvisorError> {
+    ) -> Result<Asked, LandGateAdvisorError> {
         let body = request_body(self.provider, &self.model, state);
         let started = Instant::now();
         let client = self.client().await?;
@@ -1058,7 +1093,7 @@ impl Backend {
         let latency_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
         let answered = answers(self.provider, &response)?;
         let (land, reasons) = decide(&answered.probabilities);
-        let judgments = QUESTIONS
+        let judgments: Vec<LandGateJudgment> = QUESTIONS
             .iter()
             .map(|question| {
                 let probability = answered
@@ -1078,7 +1113,17 @@ impl Backend {
                 }
             })
             .collect();
-        Ok(LandGateAdvice {
+        let answers = judgments
+            .iter()
+            .map(|judgment| LandGateAdviceAnswer {
+                id: judgment.id.clone(),
+                probability: answered.probabilities.get(judgment.id.as_str()).copied(),
+                answer: judgment.answer.id().into(),
+                concern: judgment.concern,
+            })
+            .collect();
+        let advice = LandGateAdvice {
+            id: 0,
             provider: self.provider.id().into(),
             model: answered.model.unwrap_or_else(|| self.model.clone()),
             land,
@@ -1092,7 +1137,8 @@ impl Backend {
             cached: false,
             usage: answered.usage,
             latency_ms,
-        })
+        };
+        Ok(Asked { advice, answers })
     }
 }
 
@@ -1286,6 +1332,9 @@ impl LandGateAdvisor {
         request: LandGateAdviceRequest,
     ) -> Result<LandGateAdvice, LandGateAdvisorError> {
         let backend = self.chosen(store, workspace_id, request.provider).await?;
+        // Read before the hand-off: a push while the model answers is about a
+        // commit it was not asked about.
+        let head = advised_head(store, thread_id).await?;
         let state = backend
             .packet(&hand_off(store, thread_id).await?)
             .ok_or_else(|| {
@@ -1305,7 +1354,30 @@ impl LandGateAdvisor {
             advice.cached = true;
             return Ok(advice);
         }
-        let advice = backend.ask(&state, &key, self.timeout).await?;
+        let Asked {
+            mut advice,
+            answers,
+        } = backend.ask(&state, &key, self.timeout).await?;
+        // Kept before it is shown, so an answer someone acted on is always one
+        // that can be read again.
+        advice.id = store
+            .record_land_gate_advice(NewLandGateAdvice {
+                workspace_id,
+                thread_id,
+                provider: advice.provider.clone(),
+                model: advice.model.clone(),
+                land: advice.land,
+                reasons: advice.reasons.clone(),
+                answers,
+                questions_sha256: questions_sha256(),
+                packet_sha256: hex::encode(Sha256::digest(state.to_string())),
+                head,
+                key_source: advice.key_source.id().into(),
+                input_tokens: advice.usage.input_tokens,
+                output_tokens: advice.usage.output_tokens,
+                latency_ms: advice.latency_ms,
+            })
+            .await?;
         self.hold(held_as, advice.clone());
         Ok(advice)
     }
@@ -1595,6 +1667,36 @@ fn request_body(provider: AdvisorProvider, model: &str, state: &Value) -> Value 
             json!({ "model": model, "input": state.to_string(), "questions": questions })
         }
     }
+}
+
+/// The digest of every question as it is worded, so answers kept under two
+/// wordings are never read as answers to one question.
+fn questions_sha256() -> String {
+    let mut hasher = Sha256::new();
+    for q in &QUESTIONS {
+        for part in [q.id, q.instructions, q.yes, q.no] {
+            hasher.update(part.as_bytes());
+            hasher.update(b"\0");
+        }
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The commit the hand-off on `thread_id` stands at: the head of the pull
+/// request tracked on it that was read last, as a review verdict names it.
+async fn advised_head(
+    store: &dyn Store,
+    thread_id: ThreadId,
+) -> Result<Option<AdvisedHead>, LandGateAdvisorError> {
+    let read = store.list_thread_pull_ci(thread_id).await?;
+    Ok(read
+        .into_iter()
+        .max_by_key(|ci| ci.updated_at)
+        .map(|ci| AdvisedHead {
+            repo: ci.repo,
+            pull_number: ci.pull_number,
+            head_sha: ci.head_sha,
+        }))
 }
 
 /// A hand-off as read from the thread: what the task asks for, the result,

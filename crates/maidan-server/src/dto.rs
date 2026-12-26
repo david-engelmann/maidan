@@ -1204,6 +1204,17 @@ pub struct ListThreadsQuery {
     pub status: Option<String>,
 }
 
+/// Query for `GET /workspaces/:id/land-gate/advice`: ids ascend, so the last
+/// id of a page is the next page's `after`. `limit` is clamped 1..=500.
+#[derive(Debug, Deserialize, ToSchema, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LandGateAdviceQuery {
+    #[serde(default)]
+    pub after: i64,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+}
+
 #[derive(Debug, Deserialize, ToSchema, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListMessageEditsQuery {

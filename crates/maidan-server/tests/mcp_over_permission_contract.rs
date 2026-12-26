@@ -32,8 +32,6 @@ const READ_CAPS: &[&str] = &[
 /// Each listed cap is the narrowest that covers the data, or the actor who
 /// can use the result; the HTTP twin uses the same cap.
 const PRIVILEGED_READS: &[(&str, &str)] = &[
-    // Advice is gated to a token that can act on a land gate.
-    ("advise_land_gate", capability::THREAD_TRANSITION),
     // The whole log, including private channels and DMs.
     ("catch_up_events", capability::TOKEN_ADMIN),
     ("list_channel_members", capability::CHANNEL_ADMIN),

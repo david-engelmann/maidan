@@ -113,6 +113,7 @@ fn sample_export() -> WorkspaceExport {
         message_edits: vec![],
         pins: vec![],
         references: vec![],
+        land_gate_advice: vec![],
     }
 }
 
