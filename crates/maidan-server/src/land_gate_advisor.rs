@@ -1158,7 +1158,7 @@ impl Backend {
                     label: question.label.into(),
                     probability,
                     answer,
-                    reading: reading(question, answer, concern, ci).into(),
+                    reading: reading(question, answer, concern, DeliveredCi::of(&checks)).into(),
                     concern,
                 }
             })
@@ -2816,7 +2816,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_held_under_the_packet_it_was_given_for() {
-        let ws = WorkspaceId(uuid::Uuid::nil());
+        let task = ThreadId::new();
         let own = AdvisorKeySource::Workspace;
         let hello = json!({ "result": { "said": "hello" } });
         let jev = AdvisorProvider::Typesafe;
@@ -2825,18 +2825,18 @@ mod tests {
             source,
         };
         let mine = key("key-a", own);
-        let a = held_as(ws, jev, "jev-latest", &mine, &hello, &[]);
+        let a = held_as(task, jev, "jev-latest", &mine, &hello, &[]);
         let b = held_as(
-            ws,
+            task,
             jev,
             "jev-latest",
             &mine,
             &json!({ "result": { "said": "hello!" } }),
             &[],
         );
-        let c = held_as(ws, jev, "jev-1.13.0", &mine, &hello, &[]);
+        let c = held_as(task, jev, "jev-1.13.0", &mine, &hello, &[]);
         let d = held_as(
-            ws,
+            task,
             jev,
             "jev-latest",
             &key("key-a", AdvisorKeySource::Instance),
@@ -2844,26 +2844,31 @@ mod tests {
             &[],
         );
         let e = held_as(
-            ws,
+            task,
             AdvisorProvider::Openai,
             "jev-latest",
             &mine,
             &hello,
             &[],
         );
-        let f = held_as(ws, jev, "jev-latest", &key("key-b", own), &hello, &[]);
+        let f = held_as(task, jev, "jev-latest", &key("key-b", own), &hello, &[]);
         assert_eq!(
             a,
-            held_as(ws, jev, "jev-latest", &key("key-a", own), &hello, &[])
+            held_as(task, jev, "jev-latest", &key("key-a", own), &hello, &[])
         );
         assert_ne!(a, b, "a changed result asks again");
         assert_ne!(a, c, "so does another model");
         assert_ne!(a, d, "and an answer one key paid for is not another's");
         assert_ne!(a, e, "nor is one provider's answer another's");
         assert_ne!(a, f, "a replaced key asks with the new one");
+        assert_ne!(
+            a,
+            held_as(ThreadId::new(), jev, "jev-latest", &mine, &hello, &[]),
+            "another task that says the same has an answer of its own"
+        );
         let running = checks(CiStatus::Pending, None);
         let passed = checks(CiStatus::Success, None);
-        let under = |ci: &[CiEvidence]| held_as(ws, jev, "jev-latest", &mine, &hello, ci);
+        let under = |ci: &[CiEvidence]| held_as(task, jev, "jev-latest", &mine, &hello, ci);
         assert_ne!(a, under(&running));
         assert_ne!(
             under(&running),
