@@ -782,6 +782,57 @@ pub fn renew_claim() {}
 )]
 pub fn acknowledge_claim() {}
 
+/// Leave a checkpoint on a claim
+///
+/// A short note of where the work stands, for whoever holds the task next. The
+/// next claim answer, the thread read and the context pack carry it as
+/// `checkpoint`, marked as the writer's own words and not evidence. Send the
+/// whole checkpoint each time: it replaces the last one. It outlives the
+/// claim, so work a lapsed lease would have lost can be picked up. Only the
+/// holder of the live lease writes one; any other caller gets 409
+/// `claim-lost`, as for a renewal. At least one field must say something.
+#[utoipa::path(
+    post,
+    path = "/threads/{id}/claim/checkpoint",
+    tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    request_body = CheckpointClaim,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = ClaimCheckpoint, description = "The checkpoint as stored (current holder with the matching fencing token)"),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    )
+)]
+pub fn checkpoint_claim() {}
+
+/// Answer an agent's question
+///
+/// A person answers the question an agent asked on the thread: `option` picks
+/// one of its `options` by place, from 0; `text` is their own words; either
+/// or both. The answer is posted on the thread as the person's message, the
+/// agent's wait ends, and the thread's `question` carries the answer to
+/// whoever holds the task. Only a person acting for themselves answers. A
+/// question that was taken back, replaced or already answered gets 409.
+#[utoipa::path(
+    post,
+    path = "/threads/{id}/question/answer",
+    tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    request_body = AnswerQuestionRequest,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = ThreadQuestion, description = "The question with its answer"),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    )
+)]
+pub fn answer_thread_question() {}
+
 /// Release a claim
 ///
 /// Only the holder of the live lease releases. A lease that expired, was
@@ -797,7 +848,7 @@ pub fn acknowledge_claim() {}
     request_body = ReleaseClaim,
     security(("bearerAuth" = [])),
     responses(
-        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token)"),
+        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"),
         (status = 400, response = BadRequest),
         (status = 403, response = Forbidden),
         (status = 404, response = NotFound),

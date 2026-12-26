@@ -4,20 +4,27 @@
 Each run, per seat (README.md has the detail):
 
 1. Host check, here and not in the harness sandbox: 15-minute load and free
-   disk against `[host]`.
-2. Queue poll: `GET /workspaces/{wid}/queue-depth` with this seat's engine and
-   repo. Nothing ready, no run.
+   disk against `[host]`. A spent plan or quota waits here too.
+2. Queue poll: `GET /workspaces/{wid}/queue-depth` for what `claim-next` would
+   hand this seat. Nothing ready, no run.
 3. Preflight: the repo's own commands under `capped`, without the seat token
    in their environment. A failure claims nothing.
-4. Claim (`claim-next`) and acknowledge, each with one Idempotency-Key
+4. A working copy of the repository for this run alone (`workcopy.py`), with
+   the repo's `setup` commands run in it.
+5. Claim (`claim-next`) and acknowledge, each with one Idempotency-Key
    across its retries, so a claim whose answer was lost is answered again
    rather than taken twice. `null` ends the run; a failed acknowledge
    releases the claim and runs no harness.
-5. Harness (`codex`, `claude` or `gemini`): the whole harness process under
-   `capped`, told the thread and lease so it skips the runbook's "Claim" and
-   "Acknowledge" sections, and told its own provider and family so its usage
-   evidence and its own-family decline name the model that really ran.
-6. Release, always, and only once every process the run started is dead.
+6. Harness (`codex`, `claude`, `gemini` or `zcode`): the whole harness process
+   under `capped`, in the copy, told the thread and lease so it skips the
+   runbook's "Claim" and "Acknowledge" sections, and told its own provider and
+   family so its usage evidence and its own-family decline name the model that
+   really ran. One that makes no progress for `caps.stall_secs` is killed.
+7. What the run left is saved in the checkout, and a run that did not finish
+   leaves a checkpoint for whoever takes the task next.
+8. Release, always, and only once every process the run started is dead. A
+   harness that ran out of quota is released with `no_capacity` and the time
+   it comes back (`limits.py`).
 
 One JSON log line per run on stdout. SIGTERM or SIGINT stops every seat:
 running harnesses get SIGTERM, then SIGKILL after a grace period, then their
@@ -28,6 +35,7 @@ claims are released.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -46,8 +54,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from limits import Limit, spent_limit
+from workcopy import Copy, CopyError, Left, WorkCopies
 
 ENGINE = "session"
 # `Maidan.call`'s status when the server could not be reached at all.
@@ -60,6 +72,28 @@ RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 IN_FLIGHT = "https://maidan.world/problems/idempotency-key-in-flight"
 # The longest a Retry-After holds a seat between tries.
 MAX_RETRY_AFTER_SECS = 60.0
+# How long the seats wait when a harness is out of quota and does not say
+# until when. Maidan holds the member for the same time when told no `until`.
+NO_CAPACITY_SECS = 30 * 60
+# How the runs that did not finish end, and what the next worker is told.
+UNFINISHED = {
+    "failed": "the harness failed",
+    "timed_out": "the run reached its time cap",
+    "out_of_memory": "the run reached its memory cap",
+    "stalled": "the harness stopped making progress",
+    "no_capacity": "the harness's plan or quota ran out",
+    "stopped": "the seat was stopped",
+}
+# After this many unfinished runs of one task on one machine, this seat says
+# it cannot do it and the task goes to another.
+MAX_UNFINISHED = 3
+# A harness that prints nothing is still working while its processes use at
+# least this share of one CPU: a long build under it, say.
+WORKING_CPU = 0.05
+# How much of a harness's output is kept to read why it ended.
+TAIL_BYTES = 64 * 1024
+# What a branch prefix may hold: the names a checkpoint takes.
+BRANCH_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*[/-]$")
 
 # The model families a review is routed between, each with the words that name
 # it in a usage record's provider or model and the bare model prefixes that do.
@@ -145,6 +179,13 @@ class Repo:
     checkout: Path
     preflight: list[list[str]]
     writable_roots: list[str] = field(default_factory=list)
+    # What a copy starts from; empty is origin's default branch.
+    base: str = ""
+    # Commands run in each new copy, before the claim.
+    setup: list[list[str]] = field(default_factory=list)
+    # Push what an unfinished run left to origin, on a branch under this
+    # prefix; empty never pushes.
+    push_unfinished: str = ""
 
 
 @dataclass(frozen=True)
@@ -186,6 +227,8 @@ class Config:
     prompts: dict[str, str]
     capped: str
     run_secs: int
+    # Kill a harness that makes no progress for this long; 0 never does.
+    stall_secs: float
     run_mem_gb: float
     preflight_secs: int
     preflight_mem_gb: float
@@ -376,6 +419,9 @@ def load_config(path: Path, env: dict[str, str]) -> Config:
             checkout=Path(r["checkout"]).expanduser(),
             preflight=[list(c) for c in r.get("preflight", [])],
             writable_roots=[str(Path(w).expanduser()) for w in r.get("writable_roots", [])],
+            base=str(r.get("base", "")),
+            setup=[list(c) for c in r.get("setup", [])],
+            push_unfinished=str(r.get("push_unfinished", "")),
         )
         for r in raw.get("repos", [])
     ]
@@ -384,13 +430,22 @@ def load_config(path: Path, env: dict[str, str]) -> Config:
     for r in repos:
         if not r.preflight:
             raise ConfigError(f"{r.repo}: a preflight (toolchain version and narrow check) is required")
+        if subprocess.run(["git", "-C", str(r.checkout), "rev-parse", "--git-dir"], stdin=subprocess.DEVNULL,
+                          capture_output=True).returncode != 0:
+            raise ConfigError(f"{r.repo}: {r.checkout} is not a git checkout, and each run works in a copy of one")
+        if r.push_unfinished and not BRANCH_PREFIX.match(r.push_unfinished):
+            raise ConfigError(f"{r.repo}: push_unfinished {r.push_unfinished!r} is not a branch prefix such as "
+                              "\"seat-unfinished/\"")
         if name == "zcode" and r.writable_roots:
             raise ConfigError(f"{r.repo}: zcode has no sandbox and writes wherever this user can, so "
                               "writable_roots would promise a limit it does not have; remove it")
         if name == "gemini" and len(r.writable_roots) > GEMINI_MAX_INCLUDE_DIRS:
             raise ConfigError(f"{r.repo}: Gemini's sandbox can make at most {GEMINI_MAX_INCLUDE_DIRS} "
                               "writable_roots writable")
-    state_dir = Path(harness.get("state_dir", Path(tempfile.gettempdir()) / f"maidan-seat-runner-{os.getuid()}"))
+    # Not the temp directory: every harness's sandbox may write there, so one
+    # seat could reach another's copy.
+    state_home = env.get("XDG_STATE_HOME") or str(Path("~/.local/state").expanduser())
+    state_dir = Path(harness.get("state_dir", Path(state_home) / "maidan-seat-runner"))
     # Not resolved where it is kept: state_root refuses a symlinked one.
     state_dir = state_dir.expanduser()
     for r in repos:
@@ -435,6 +490,7 @@ def load_config(path: Path, env: dict[str, str]) -> Config:
         prompts=prompts,
         capped=str(Path(caps.get("capped", "scripts/capped")).expanduser()),
         run_secs=int(caps.get("run_secs", 3600)),
+        stall_secs=float(caps.get("stall_secs", 1200)),
         run_mem_gb=float(caps.get("run_mem_gb", 8)),
         preflight_secs=int(caps.get("preflight_secs", 600)),
         preflight_mem_gb=float(caps.get("preflight_mem_gb", 4)),
@@ -464,7 +520,7 @@ class Maidan:
         return status, answer
 
     def send(self, method: str, path: str, body: object | None = None,
-             key: str | None = None) -> tuple[int, object, str | None]:
+             key: str | None = None, trace: str | None = None) -> tuple[int, object, str | None]:
         """`(status, body, Retry-After)`. An answer cut short or not JSON
         counts as no answer: whether the server acted is unknown."""
         data = None if body is None else json.dumps(body).encode()
@@ -477,6 +533,8 @@ class Maidan:
             req.add_header("Content-Type", "application/json")
         if key is not None:
             req.add_header("Idempotency-Key", key)
+        if trace is not None:
+            req.add_header("traceparent", trace)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 text = res.read().decode()
@@ -498,6 +556,18 @@ class Maidan:
         # escaped this, so the run and its release ended in a traceback.
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             return UNREACHABLE, f"{type(e).__name__}: {e}", None
+
+
+def claim_trace(thread_id: str, lease_id: str) -> str | None:
+    """The `traceparent` of this claim's span in Maidan's trace of the task:
+    the trace id is the thread's id, and the span id is the start of the
+    SHA-256 of the lease id's bytes. Maidan sends that span when the claim
+    ends, so what the run traces hangs under it. None if either is no UUID."""
+    try:
+        thread, lease = uuid.UUID(thread_id), uuid.UUID(lease_id)
+    except ValueError:
+        return None
+    return f"00-{thread.hex}-{hashlib.sha256(lease.bytes).hexdigest()[:16]}-01"
 
 
 def retry_wait(attempt: int, backoff: float, retry_after: str | None) -> float:
@@ -528,7 +598,10 @@ def render_prompt(cfg: Config, text: str) -> str:
     return PROMPT_FIELDS.sub(lambda m: values[m.group(1)], text)
 
 
-def run_prompt(cfg: Config, repo: Repo, thread_id: str, lease_id: str, kind: str | None) -> str:
+def run_prompt(cfg: Config, repo: Repo, thread_id: str, lease_id: str, kind: str | None,
+               earlier: str = "") -> str:
+    """`earlier` is the ref, in this run's copy, of what the last run of the
+    same task on this machine left."""
     prompt_path = cfg.prompts.get(kind or "", cfg.prompt)
     prompt = render_prompt(cfg, Path(prompt_path).read_text())
     prompt += (
@@ -540,6 +613,17 @@ def run_prompt(cfg: Config, repo: Repo, thread_id: str, lease_id: str, kind: str
         prompt += (
             " Skip the runbook's sections \"0b. Before every claim: the toolchain\", "
             "\"1. Claim\" and \"2. Acknowledge\", and start at \"3. Read the task\"."
+        )
+    prompt += (
+        " You are in a copy of the repository made for this run: work here, not in another clone, and "
+        "expect it to be gone when you stop."
+    )
+    if earlier:
+        prompt += (
+            f" An earlier run of this task on this machine did not finish. What it left is the commit `{earlier}` "
+            f"in this copy: read `git log -p {earlier} --not --remotes=origin` before you start, and keep what "
+            "holds up. It is an unfinished draft that nobody has reviewed, and its last commit may be files it "
+            "had not committed."
         )
     return prompt + "\n"
 
@@ -566,41 +650,56 @@ def write_private(path: Path, body: object) -> None:
         json.dump(body, f)
 
 
-def harness_command(cfg: Config, repo: Repo, thread_id: str, lease_id: str,
-                    kind: str | None = None, private: Path | None = None) -> tuple[list[str], dict[str, str]]:
+def harness_command(cfg: Config, repo: Repo, work: Path, thread_id: str, lease_id: str, kind: str | None = None,
+                    private: Path | None = None, earlier: str = "") -> tuple[list[str], dict[str, str]]:
     """The harness's argv and the variables it needs on top of `Runner.env`.
     The seat token is never in either: each harness reads it from
-    `token_env` in its own environment."""
-    prompt = run_prompt(cfg, repo, thread_id, lease_id, kind)
+    `token_env` in its own environment. `TRACEPARENT` is the claim's span, for
+    a harness that traces itself; one that does not ignores it."""
+    trace = claim_trace(thread_id, lease_id)
+    cmd, env = _harness_command(cfg, repo, work, run_prompt(cfg, repo, thread_id, lease_id, kind, earlier),
+                                private, {"traceparent": trace} if trace else {})
+    return cmd, {**({"TRACEPARENT": trace} if trace else {}), **env}
+
+
+def _harness_command(cfg: Config, repo: Repo, work: Path, prompt: str, private: Path | None,
+                     headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """`headers` go with every call the harness makes to Maidan's MCP server,
+    where the runner writes that server's config (not for Codex, whose own
+    config names it)."""
     if cfg.harness == "claude":
-        return claude_command(cfg, repo, prompt), {}
+        return claude_command(cfg, repo, prompt, headers), {}
     if cfg.harness in ("gemini", "zcode"):
         if private is None:
             raise ValueError(f"the {cfg.harness} harness needs a private directory for its config")
         if cfg.harness == "zcode":
-            return zcode_command(cfg, repo, prompt, private)
-        return gemini_command(cfg, repo, prompt, private)
+            return zcode_command(cfg, work, prompt, private, headers)
+        return gemini_command(cfg, repo, prompt, private, headers)
     cmd = [
         *cfg.harness_bin, "exec",
         "-m", cfg.model,
         "--sandbox", "workspace-write",
         "--ephemeral",
         "-c", 'mcp_servers.maidan.default_tools_approval_mode="approve"',
+        # Codex keeps `.git` read-only unless it is named, and the runbook
+        # commits. This one is the copy's own, never the checkout's.
+        "-c", "sandbox_workspace_write.writable_roots=" + json.dumps([str(work / ".git"), *repo.writable_roots]),
     ]
-    if repo.writable_roots:
-        cmd += ["-c", "sandbox_workspace_write.writable_roots=" + json.dumps(repo.writable_roots)]
     return cmd + [prompt], {}
 
 
-def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
+def claude_command(cfg: Config, repo: Repo, prompt: str, headers: dict[str, str]) -> list[str]:
     """`claude -p`, with Maidan as the only MCP server, given inline so no
     file holds it. Its `headersHelper` prints the Authorization header from
     `token_env` when Claude Code connects. Bash runs in Claude Code's sandbox
-    (writes to the checkout, the temp directory and each `--add-dir`; network
+    (writes to the run's copy, the temp directory and each `--add-dir`; network
     to `allowed_domains`), with no retry outside it; edits are accepted and
-    the Maidan tools approved, because nobody is there to answer a prompt."""
+    the Maidan tools approved, because nobody is there to answer a prompt.
+    `stream-json` prints an event at a time: plain text prints nothing until
+    the end, which looks like a stall, and does not say when a limit resets."""
     helper = " ".join(shlex.quote(part) for part in (sys.executable, "-c", HEADERS_HELPER, cfg.token_env))
-    mcp = {"mcpServers": {"maidan": {"type": "http", "url": cfg.mcp_url, "headersHelper": helper}}}
+    mcp = {"mcpServers": {"maidan": {"type": "http", "url": cfg.mcp_url, "headers": headers,
+                                     "headersHelper": helper}}}
     settings = {"sandbox": {
         "enabled": True,
         "failIfUnavailable": True,
@@ -613,6 +712,7 @@ def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
     cmd = [
         *cfg.harness_bin, "-p", prompt,
         "--model", cfg.model,
+        "--output-format", "stream-json", "--verbose",
         "--permission-mode", "acceptEdits",
         "--allowedTools", "mcp__maidan__*",
         "--strict-mcp-config",
@@ -625,8 +725,9 @@ def claude_command(cfg: Config, repo: Repo, prompt: str) -> list[str]:
     return cmd
 
 
-def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple[list[str], dict[str, str]]:
-    """`gemini -p` in its sandbox (on macOS, Seatbelt: writes to the checkout
+def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path,
+                   headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """`gemini -p` in its sandbox (on macOS, Seatbelt: writes to the run's copy
     and each `--include-directories`), every tool approved, Maidan the only
     MCP server. Gemini takes MCP servers only from a settings file, so the
     runner writes one, 0600 in a 0700 directory, as the system settings file
@@ -634,7 +735,7 @@ def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple
     expands `${VAR}` in settings values."""
     settings = {"mcpServers": {"maidan": {
         "httpUrl": cfg.mcp_url,
-        "headers": {"Authorization": "Bearer ${" + cfg.token_env + "}"},
+        "headers": {**headers, "Authorization": "Bearer ${" + cfg.token_env + "}"},
         "timeout": 330_000,
         "trust": True,
     }}}
@@ -653,7 +754,8 @@ def gemini_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple
     return cmd, {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path), "GEMINI_CLI_TRUST_WORKSPACE": "true"}
 
 
-def zcode_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple[list[str], dict[str, str]]:
+def zcode_command(cfg: Config, work: Path, prompt: str, private: Path,
+                  headers: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     """`zcode --prompt` in guarded mode. ZCode has no flag for the model or
     the config: the model and its key go in a personal provider file
     (`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`), and MCP servers only in
@@ -689,7 +791,7 @@ def zcode_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple[
         "mcp": {"servers": {"maidan": {
             "type": "http",
             "url": cfg.mcp_url,
-            "headers": {"Authorization": f"Bearer {cfg.token}"},
+            "headers": {**headers, "Authorization": f"Bearer {cfg.token}"},
             "timeoutMs": 330_000,
             "enabled": True,
         }}},
@@ -704,7 +806,7 @@ def zcode_command(cfg: Config, repo: Repo, prompt: str, private: Path) -> tuple[
     cmd = [
         *cfg.harness_bin,
         "--prompt", prompt,
-        "--cwd", str(repo.checkout.resolve()),
+        "--cwd", str(work),
         "--mode", "guarded",
         # Tools that wait on a person, who is not there.
         "--disallowed-tools", "AskUserQuestion EnterPlanMode ExitPlanMode",
@@ -760,16 +862,86 @@ def capped(cfg: Config, secs: int, mem_gb: float, cmd: list[str]) -> list[str]:
     return [cfg.capped, "--time", str(secs), "--mem-gb", str(mem_gb), "--", *cmd]
 
 
-def process_table() -> list[tuple[int, int, int]]:
-    """`(pid, ppid, pgid)` of every process, from `ps` (run here, outside any
-    sandbox)."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
+def process_table() -> list[tuple[int, int, int, float]]:
+    """`(pid, ppid, pgid, CPU seconds)` of every process, from `ps` (run here,
+    outside any sandbox)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,time="], capture_output=True, text=True).stdout
     rows = []
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) == 3:
-            rows.append((int(parts[0]), int(parts[1]), int(parts[2])))
+        if len(parts) == 4:
+            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), cpu_seconds(parts[3])))
     return rows
+
+
+def cpu_seconds(time_used: str) -> float:
+    """`ps`'s TIME: `MM:SS.ss` on macOS, `[D-]HH:MM:SS` on Linux."""
+    days, _, clock = time_used.rpartition("-")
+    try:
+        secs = 0.0
+        for part in clock.split(":"):
+            secs = secs * 60 + float(part)
+        return secs + (int(days) * 86400 if days else 0)
+    except ValueError:
+        return 0.0
+
+
+class Watch:
+    """A harness's output, passed on to stderr as it comes, and whether the
+    harness is getting anywhere. Printing is progress, and so is CPU: a long
+    build prints nothing for minutes. A harness that waits on an answer which
+    never comes does neither."""
+
+    def __init__(self, stall_secs: float) -> None:
+        self.stall_secs = stall_secs
+        self.stalled = False
+        self.read, self.write = os.pipe()
+        self.tail = bytearray()
+        self.lock = threading.Lock()
+        self.since = time.monotonic()
+        self.cpu_then: float | None = None
+        self.reader = threading.Thread(target=self._copy, daemon=True)
+
+    def started(self) -> None:
+        """The harness has the pipe's other end; read this one."""
+        os.close(self.write)
+        self.since = time.monotonic()
+        self.reader.start()
+
+    def _copy(self) -> None:
+        with os.fdopen(self.read, "rb", buffering=0) as pipe:
+            while chunk := pipe.read(65536):
+                with self.lock:
+                    self.since, self.cpu_then = time.monotonic(), None
+                    self.tail += chunk
+                    del self.tail[:-TAIL_BYTES]
+                try:
+                    sys.stderr.write(chunk.decode(errors="replace"))
+                    sys.stderr.flush()
+                except (OSError, ValueError):
+                    pass
+
+    def stuck(self, cpu: float) -> bool:
+        """Whether nothing has happened for `stall_secs`. `cpu` is what the
+        harness's processes have used so far, dead ones included."""
+        if self.stall_secs <= 0:
+            return False
+        with self.lock:
+            if self.cpu_then is None:
+                self.cpu_then = cpu
+            if time.monotonic() - self.since < self.stall_secs:
+                return False
+            if cpu - self.cpu_then >= self.stall_secs * WORKING_CPU:
+                self.since, self.cpu_then = time.monotonic(), cpu
+                return False
+            self.stalled = True
+            return True
+
+    def output(self) -> str:
+        """The end of what the harness printed, once it is dead."""
+        self.reader.join(5)
+        with self.lock:
+            return self.tail.decode(errors="replace")
 
 
 class Tree:
@@ -792,6 +964,7 @@ class Tree:
         self.lock = threading.RLock()
         self.pids: dict[int, int] = {}  # pid -> pgid it was seen in
         self.groups: set[int] = {root}  # start_new_session: pgid == pid
+        self.cpu_used: dict[int, float] = {}  # pid -> CPU seconds when last seen
 
     def root_reaped(self) -> None:
         with self.lock:
@@ -801,7 +974,8 @@ class Tree:
     def _scan(self) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
         """The process table, and the pids in it that belong to this tree,
         each with its process group."""
-        table = {pid: (ppid, pgid) for pid, ppid, pgid in process_table()}
+        rows = process_table()
+        table = {pid: (ppid, pgid) for pid, ppid, pgid, _ in rows}
         own = os.getpgrp()
         ours: dict[int, int] = {}
         if not self.reaped and self.root in table:
@@ -822,6 +996,7 @@ class Tree:
                 ours[pid] = pgid
         if self.reaped:
             ours.pop(self.root, None)
+        self.cpu_used.update({pid: used for pid, _, _, used in rows if pid in ours})
         return table, {p: g for p, g in ours.items() if g != own}
 
     def refresh(self) -> dict[int, int]:
@@ -836,6 +1011,11 @@ class Tree:
 
     def alive(self) -> bool:
         return bool(self.refresh())
+
+    def cpu(self) -> float:
+        """CPU seconds this tree has used, by the processes that are gone too."""
+        with self.lock:
+            return sum(self.cpu_used.values())
 
     def signal(self, sig: int) -> None:
         with self.lock:
@@ -869,6 +1049,10 @@ class Runner:
         self.out = out
         self.lock = threading.Lock()
         self.running: dict[int, Tree] = {}
+        self.copies = WorkCopies(cfg.state_dir.resolve() / "copies", self.env(with_token=False))
+        # Every seat of one runner spends the same account, so a limit one of
+        # them hits holds them all: when it lifts, by `time.time()`.
+        self.no_capacity_until = 0.0
 
     def log(self, **fields: object) -> None:
         line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **fields})
@@ -891,7 +1075,8 @@ class Runner:
         load15 = os.getloadavg()[2]
         if load15 >= self.cfg.max_load15:
             return f"15-min load {load15:.1f} >= {self.cfg.max_load15}"
-        free_gb = shutil.disk_usage(repo.checkout).free / 1024**3
+        state = next(p for p in (self.cfg.state_dir, *self.cfg.state_dir.parents) if p.exists())
+        free_gb = min(shutil.disk_usage(place).free for place in (repo.checkout, state)) / 1024**3
         if free_gb < self.cfg.min_free_gb:
             return f"{free_gb:.0f} GB free < {self.cfg.min_free_gb}"
         return None
@@ -900,7 +1085,7 @@ class Runner:
         """`(ready, outcome, detail)`: the count, or `None` with the outcome
         to log and why. An answer without a whole-number `ready` is not read
         as an empty queue: a server whose schema moved would look idle."""
-        q = urllib.parse.urlencode({"engine": ENGINE, "repo": repo.repo})
+        q = urllib.parse.urlencode({"engine": ENGINE, "repo": repo.repo, "claimable_by": "me"})
         status, body = self.api.call("GET", f"/workspaces/{self.cfg.workspace_id}/queue-depth?{q}")
         if status == UNREACHABLE:
             return None, "queue_unreachable", str(body)
@@ -911,14 +1096,22 @@ class Runner:
             return None, "queue_unreadable", f"queue-depth answer without a whole-number ready: {str(body)[:200]}"
         return ready, "", ""
 
-    def run_process(self, seat: int, cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
-        """Run `cmd` to its end. Returns only once everything it started is
-        dead, so a claim released after it is not still being worked."""
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    def run_process(self, seat: int, cmd: list[str], cwd: Path, env: dict[str, str], watch: Watch | None = None,
+                    started: Callable[[int], None] = lambda pid: None) -> int:
+        """Run `cmd` to its end, or until `watch` says it is stuck. Returns
+        only once everything it started is dead, so a claim released after it
+        is not still being worked. Its output goes to stderr: stdout is the
+        run log."""
+        out = watch.write if watch else 2
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                start_new_session=True)
         tree = Tree(proc.pid)
         with self.lock:
             self.running[seat] = tree
         try:
+            if watch:
+                watch.started()
+            started(proc.pid)
             if self.stop.is_set():
                 tree.kill(self.cfg.kill_grace_secs)
             while True:
@@ -928,6 +1121,8 @@ class Runner:
                         tree.root_reaped()
                         break
                     tree.refresh()
+                if watch and not watch.stalled and watch.stuck(tree.cpu()):
+                    tree.kill(self.cfg.kill_grace_secs)
                 time.sleep(0.2)
             tree.kill(self.cfg.kill_grace_secs)
             return code
@@ -935,19 +1130,25 @@ class Runner:
             with self.lock:
                 self.running.pop(seat, None)
 
-    def preflight(self, seat: int, repo: Repo) -> str | None:
-        for cmd in repo.preflight:
-            code = self.run_process(
-                seat,
-                capped(self.cfg, self.cfg.preflight_secs, self.cfg.preflight_mem_gb, cmd),
-                repo.checkout,
-                self.env(with_token=False),
-            )
+    def run_all(self, seat: int, commands: list[list[str]], cwd: Path, env: dict[str, str]) -> str | None:
+        """Run the repo's own commands, capped. Why it stopped, or None."""
+        for cmd in commands:
+            code = self.run_process(seat, capped(self.cfg, self.cfg.preflight_secs, self.cfg.preflight_mem_gb, cmd),
+                                    cwd, env)
             if code != 0:
                 return f"{' '.join(cmd)} exited {code}"
         return None
 
-    def write(self, path: str, body: object, attempts: int, backoff: float) -> tuple[int, object, int]:
+    def preflight(self, seat: int, repo: Repo) -> str | None:
+        return self.run_all(seat, repo.preflight, repo.checkout, self.env(with_token=False))
+
+    def setup(self, seat: int, repo: Repo, copy: Copy) -> str | None:
+        """Ready a new copy: its files are only what git tracks."""
+        return self.run_all(seat, repo.setup, copy.work,
+                            {**self.env(with_token=False), "SEAT_CHECKOUT": str(repo.checkout)})
+
+    def write(self, path: str, body: object, attempts: int, backoff: float,
+              trace: str | None = None) -> tuple[int, object, int]:
         """POST with one Idempotency-Key across up to `attempts` tries,
         retrying no answer, 408, 429, 5xx and a key still in flight.
         Returns `(status, body, tries)`. The key is what makes a retry safe:
@@ -955,7 +1156,7 @@ class Runner:
         key = str(uuid.uuid4())
         status, answer = UNREACHABLE, None
         for attempt in range(attempts):
-            status, answer, retry_after = self.api.send("POST", path, body, key=key)
+            status, answer, retry_after = self.api.send("POST", path, body, key=key, trace=trace)
             if not worth_retrying(status, answer):
                 return status, answer, attempt + 1
             if attempt + 1 < attempts:
@@ -964,12 +1165,101 @@ class Runner:
                 time.sleep(retry_wait(attempt, backoff, retry_after))
         return status, answer, attempts
 
-    def release(self, thread_id: str, lease_id: str) -> int:
+    def release(self, thread_id: str, lease_id: str, decline: dict[str, str] | None = None) -> int:
         """Release, retrying with backoff. 2xx or 409 (the harness already
         released, or the lease lapsed) is final."""
-        status, _, _ = self.write(f"/threads/{thread_id}/claim/release", {"claim_lease_id": lease_id},
-                                  self.cfg.release_attempts, self.cfg.release_backoff_secs)
+        status, _, _ = self.write(f"/threads/{thread_id}/claim/release",
+                                  {"claim_lease_id": lease_id, **(decline or {})},
+                                  self.cfg.release_attempts, self.cfg.release_backoff_secs,
+                                  claim_trace(thread_id, lease_id))
         return status
+
+    def leave_checkpoint(self, repo: Repo, copy: Copy, left: Left, lease_id: str, why: str, secs: float) -> object:
+        """Tell the next worker where the work stands, when this run did not
+        live to. Returns what the log says of it, or None when there was
+        nothing to say: a checkpoint counts as progress on the task, so one
+        without work behind it would hide a task that only ever fails."""
+        if not left.anything:
+            return None
+        status, thread = self.api.call("GET", f"/threads/{copy.thread}")
+        before = thread.get("checkpoint") if status == 200 and isinstance(thread, dict) else None
+        before = before if isinstance(before, dict) else {}
+        if before.get("current_claim") is True:
+            return "harness"  # its own words, and it knew more
+        commits = f"{left.commits} commit{'' if left.commits == 1 else 's'}"
+        files = f"{left.files} uncommitted file{'' if left.files == 1 else 's'}"
+        note = {
+            "done": f"Written by the seat runner, not the worker: {why} after {max(1, round(secs / 60))} min. "
+                    f"The run left {commits} and {files}.",
+            "remaining": before.get("remaining") or "Not known: the run ended before it said.",
+            "next_step": "A seat on the machine that ran it is given that work with the task. Anywhere else, "
+                         "start from the base.",
+        }
+        if before.get("done"):
+            note["done"] += f" Before that run: {before['done']}"
+        if before.get("branch"):
+            note |= {k: before[k] for k in ("branch", "head_sha") if before.get(k)}
+        if repo.push_unfinished and left.sha:
+            branch = f"{repo.push_unfinished}{copy.thread[:8]}-{copy.root.name}"
+            try:
+                self.copies.push(repo.checkout, left.sha, branch)
+                note |= {"branch": branch, "head_sha": left.sha,
+                         "next_step": "Fetch the branch and read its diff before you start. It is an unfinished "
+                                      "draft nobody has reviewed; its last commit may be files the run had not "
+                                      "committed."}
+            except CopyError as e:
+                self.log(thread=copy.thread, outcome="push_failed", detail=str(e))
+        status, _, _ = self.write(
+            f"/threads/{copy.thread}/claim/checkpoint",
+            {"claim_lease_id": lease_id, **{k: str(v)[:1000] for k, v in note.items()}},
+            self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(copy.thread, lease_id))
+        return status
+
+    def renewer(self, thread_id: str, lease_id: str, stop: threading.Event) -> threading.Thread:
+        def renew() -> None:
+            # A run longer than the lease would otherwise lose its
+            # claim mid-work. Wait before the first renewal so a short
+            # run is only claim, acknowledge, release. A lost lease
+            # stops quietly: the release that follows reports it.
+            while not stop.wait(max(0.2, self.cfg.lease_secs / 3)) and not self.stop.is_set():
+                status, _, _ = self.write(
+                    f"/threads/{thread_id}/claim/renew",
+                    {"claim_lease_id": lease_id, "lease_secs": self.cfg.lease_secs},
+                    self.cfg.claim_attempts, self.cfg.claim_backoff_secs, claim_trace(thread_id, lease_id),
+                )
+                if not 200 <= status < 300:
+                    return
+
+        return threading.Thread(target=renew, daemon=True)
+
+    def run_harness(self, seat: int, repo: Repo, copy: Copy, lease_id: str, kind: str | None,
+                    earlier: str) -> tuple[str, int, Limit | None]:
+        """Run the harness in the copy. How it ended, its exit code, and the
+        limit that ended it."""
+        private = private_dir(self.cfg) if needs_private_dir(self.cfg) else None
+        watch = Watch(self.cfg.stall_secs)
+        try:
+            cmd, extra = harness_command(self.cfg, repo, copy.work, copy.thread, lease_id, kind, private, earlier)
+            code = self.run_process(
+                seat,
+                capped(self.cfg, self.cfg.run_secs, self.cfg.run_mem_gb, cmd),
+                copy.work,
+                {**self.harness_env(), **extra},
+                watch,
+                lambda pid: self.copies.record(copy, harness_pid=pid),
+            )
+        finally:
+            # run_process returns only once the harness tree is dead,
+            # so nothing still reads the files.
+            if private is not None:
+                shutil.rmtree(private, ignore_errors=True)
+        if self.stop.is_set():
+            return "stopped", code, None
+        outcome = "stalled" if watch.stalled else {
+            0: "ran", CAPPED_TIME: "timed_out", CAPPED_MEMORY: "out_of_memory",
+        }.get(code, "failed")
+        limit = spent_limit(watch.output(), outcome != "ran", time.time())
+        return ("no_capacity", code, limit) if limit else (outcome, code, None)
 
     def run_once(self, seat: int, repo: Repo) -> str:
         """One run for one seat; returns the outcome it logged."""
@@ -983,6 +1273,8 @@ class Runner:
         problem = self.host_problem(repo)
         if problem:
             return done("host_busy", detail=problem)
+        if time.time() < self.no_capacity_until:
+            return done("no_capacity", until=instant(self.no_capacity_until))
         ready, outcome, detail = self.ready(repo)
         if ready is None:
             return done(outcome, detail=detail)
@@ -993,72 +1285,113 @@ class Runner:
             return done("preflight_failed", detail=problem)
         if self.stop.is_set():
             return done("stopped")
-        status, claim, tries = self.write(
-            f"/workspaces/{self.cfg.workspace_id}/threads/claim-next",
-            {"engine": ENGINE, "repo": repo.repo, "lease_secs": self.cfg.lease_secs},
-            self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
-        )
-        if status != 200:
-            detail = claim if status == UNREACHABLE else f"claim-next answered {status}"
-            return done("claim_failed", status=status, tries=tries, detail=str(detail)[:300])
-        if claim is None:
-            return done("no_work", ready=ready)
-        if not (isinstance(claim, dict) and isinstance(claim.get("id"), str)
-                and isinstance(claim.get("claim_lease_id"), str)):
-            # Nothing here to release with; the lease bounds how long it is held.
-            return done("claim_failed", status=status, tries=tries,
-                        detail=f"claim answer without id and claim_lease_id: {str(claim)[:200]}")
+        # Before the claim, so what this machine gets wrong costs the task
+        # nothing.
+        try:
+            copy = self.copies.make(repo.checkout, repo.base)
+        except (CopyError, OSError) as e:
+            return done("copy_failed", detail=str(e))
+        try:
+            problem = self.setup(seat, repo, copy)
+            if problem:
+                return done("setup_failed", detail=problem)
+            if self.stop.is_set():
+                return done("stopped")
+            status, claim, tries = self.write(
+                f"/workspaces/{self.cfg.workspace_id}/threads/claim-next",
+                {"engine": ENGINE, "repo": repo.repo, "lease_secs": self.cfg.lease_secs},
+                self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
+            )
+            if status != 200:
+                detail = claim if status == UNREACHABLE else f"claim-next answered {status}"
+                return done("claim_failed", status=status, tries=tries, detail=str(detail)[:300])
+            if claim is None:
+                return done("no_work", ready=ready)
+            if not (isinstance(claim, dict) and isinstance(claim.get("id"), str)
+                    and isinstance(claim.get("claim_lease_id"), str)):
+                # Nothing here to release with; the lease bounds how long it is held.
+                return done("claim_failed", status=status, tries=tries,
+                            detail=f"claim answer without id and claim_lease_id: {str(claim)[:200]}")
+            given = copy
+            copy = None  # from here `work` settles it
+            return done(**self.work(seat, repo, given, claim))
+        finally:
+            if copy is not None:
+                self.copies.discard(copy)
+
+    def work(self, seat: int, repo: Repo, copy: Copy, claim: dict) -> dict[str, object]:
+        """See one claim through. Returns what the run log says of it."""
         thread_id, lease_id = claim["id"], claim["claim_lease_id"]
         attributes = claim.get("attributes")
         kind = attributes.get("kind") if isinstance(attributes, dict) else None
-        outcome, code = "stopped", None
+        started = time.monotonic()
+        outcome, code, limit = "stopped", None, None
+        said: dict[str, object] = {}
+        decline: dict[str, str] = {}
+        ran = False
         stop_renew = threading.Event()
         renewer: threading.Thread | None = None
         try:
             ack, _, _ = self.write(f"/threads/{thread_id}/claim/acknowledge", {"claim_lease_id": lease_id},
-                                   self.cfg.claim_attempts, self.cfg.claim_backoff_secs)
+                                   self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
+                                   claim_trace(thread_id, lease_id))
             if not 200 <= ack < 300:
                 outcome = "ack_failed"
             elif not self.stop.is_set():
-                def renew() -> None:
-                    # A run longer than the lease would otherwise lose its
-                    # claim mid-work. Wait before the first renewal so a short
-                    # run is only claim, acknowledge, release. A lost lease
-                    # stops quietly: the release that follows reports it.
-                    while not stop_renew.wait(max(0.2, self.cfg.lease_secs / 3)) and not self.stop.is_set():
-                        status, _, _ = self.write(
-                            f"/threads/{thread_id}/claim/renew",
-                            {"claim_lease_id": lease_id, "lease_secs": self.cfg.lease_secs},
-                            self.cfg.claim_attempts, self.cfg.claim_backoff_secs,
-                        )
-                        if not 200 <= status < 300:
-                            return
-
-                renewer = threading.Thread(target=renew, daemon=True)
+                renewer = self.renewer(thread_id, lease_id, stop_renew)
                 renewer.start()
-                private = private_dir(self.cfg) if needs_private_dir(self.cfg) else None
                 try:
-                    cmd, extra = harness_command(self.cfg, repo, thread_id, lease_id, kind, private)
-                    code = self.run_process(
-                        seat,
-                        capped(self.cfg, self.cfg.run_secs, self.cfg.run_mem_gb, cmd),
-                        repo.checkout,
-                        {**self.harness_env(), **extra},
-                    )
-                finally:
-                    # run_process returns only once the harness tree is dead,
-                    # so nothing still reads the files.
-                    if private is not None:
-                        shutil.rmtree(private, ignore_errors=True)
-                outcome = "stopped" if self.stop.is_set() else {
-                    0: "ran", CAPPED_TIME: "timed_out", CAPPED_MEMORY: "out_of_memory",
-                }.get(code, "failed")
+                    earlier = self.copies.hand_over(copy, thread_id)
+                except CopyError as e:
+                    earlier = ""  # the task can still be worked without it
+                    self.log(thread=thread_id, outcome="hand_over_failed", detail=str(e))
+                ran = True
+                outcome, code, limit = self.run_harness(seat, repo, copy, lease_id, kind, earlier)
         finally:
-            stop_renew.set()
-            if renewer is not None:
-                renewer.join(2)
-            released = self.release(thread_id, lease_id)
-        return done(outcome, thread=thread_id, exit=code, release=released)
+            try:
+                if ran:
+                    said, decline = self.after(repo, copy, lease_id, outcome, limit, time.monotonic() - started)
+                else:
+                    self.copies.discard(copy)
+            finally:
+                stop_renew.set()
+                if renewer is not None:
+                    renewer.join(2)
+                released = self.release(thread_id, lease_id, decline)
+        return {"outcome": outcome, "thread": thread_id, "exit": code, "release": released, **said}
+
+    def after(self, repo: Repo, copy: Copy, lease_id: str, outcome: str, limit: Limit | None,
+              secs: float) -> tuple[dict[str, object], dict[str, str]]:
+        """Save what a run left and say where it stands. Returns what the run
+        log adds, and how the release declines the task, if it does."""
+        said: dict[str, object] = {}
+        decline: dict[str, str] = {}
+        if limit:
+            self.no_capacity_until = limit.until or time.time() + NO_CAPACITY_SECS
+            decline = {"decline": "no_capacity"} | ({"until": instant(limit.until)} if limit.until else {})
+            said |= {"until": instant(self.no_capacity_until), "detail": limit.said}
+        left = self.copies.settle(copy, finished=outcome == "ran")
+        if left.anything:
+            said |= {"commits": left.commits, "files": left.files, "saved": left.ref}
+        if left.kept:
+            said |= {"kept": left.kept, "kept_why": left.why}
+        if outcome in UNFINISHED:
+            checkpoint = self.leave_checkpoint(repo, copy, left, lease_id, UNFINISHED[outcome], secs)
+            if checkpoint is not None:
+                said["checkpoint"] = checkpoint
+            if outcome not in ("no_capacity", "stopped") and left.sha \
+                    and len(self.copies.earlier(repo.checkout, copy.thread)) >= MAX_UNFINISHED:
+                decline = {"decline": "unworkable"}
+                said["declined"] = f"{MAX_UNFINISHED} unfinished runs on this machine"
+        return said, decline
+
+    def sweep(self) -> None:
+        """Clear up after runners that died: their private files, and their
+        copies, whose work is saved first."""
+        sweep_private_dirs(self.cfg)
+        for copy, left in self.copies.sweep():
+            self.log(outcome="swept", thread=copy.thread, commits=left.commits, files=left.files,
+                     saved=left.ref, **({"kept": left.kept, "kept_why": left.why} if left.kept else {}))
 
     def seat_loop(self, seat: int, once: bool) -> None:
         repos = self.cfg.repos
@@ -1096,6 +1429,10 @@ class Runner:
         return 0
 
 
+def instant(at: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, required=True)
@@ -1108,8 +1445,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     runner = Runner(cfg)
     try:
-        sweep_private_dirs(cfg)
-    except (ConfigError, OSError) as e:
+        state_root(cfg)
+        runner.sweep()
+    except (ConfigError, CopyError, OSError) as e:
         print(f"seat-runner: {e}", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, runner.shutdown)

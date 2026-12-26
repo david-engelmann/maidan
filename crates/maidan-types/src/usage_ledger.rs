@@ -658,8 +658,8 @@ impl SeatCostQuery {
 /// One seat's spend in a window, read from the usage ledger. A seat is the
 /// member that reported the usage (the claim holder), so the id never needs
 /// to be a metric label. `threads` counts distinct threads, which is what a
-/// trace backend joins to the `maidan.thread` spans carrying the same
-/// `member_id`.
+/// trace backend joins to the `maidan.claim` spans carrying the same
+/// `maidan.member_id`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SeatCost {

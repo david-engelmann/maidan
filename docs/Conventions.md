@@ -196,7 +196,7 @@ pending the maintainer").
 
 The docs site builds in [`docs.yml`](../.github/workflows/docs.yml) (`mdbook`,
 not required). `nightly.yml` runs the slower checks: cargo-mutants over the
-store, artifacts, auth and bus, a benchmark build, and five minutes of fuzzing
+store, artifacts, auth and bus, the store's benchmark, the Kani proofs, and five minutes of fuzzing
 per target in `fuzz/` (the egress SSRF guard, room URIs, waiter results, event
 type ids, content keys, MCP and A2A JSON-RPC requests, A2A page tokens, the
 WebSocket subscribe frame). A new parser of untrusted input gets a target
@@ -205,10 +205,26 @@ input.
 
 No nightly job is `continue-on-error`, so a failing job makes the night red.
 Before October 2026 every mutation shard and the fuzz job failed in their
-first seconds each night, and the run showed green. A manual run
+first seconds each night, and the run showed green.
+
+**Every scheduled job proves it can fail.** Before its real work, each one runs
+its tool on a fault planted for it and stops if the tool does not find it, and
+afterwards it says how much it tested. Testing nothing is red.
+
+| Job | The planted fault | Red when nothing is tested |
+|---|---|---|
+| mutation, store plan and shards | `scripts/mutants.sh canary`: a function with a test and one with none in `scripts/fixtures/planted`; the first's mutants must be caught and the second's missed | the report refuses a shard that tested no mutant |
+| fuzz | the `planted_fault` target, whose crash must be found in two minutes | a target that ran fewer than `FUZZ_MIN_RUNS` inputs, or stopped early |
+| kani | `scripts/kani-proofs.sh`: a proof that is false for one value, which Kani must fail | the proofs Kani verified must be as many as the crate's source holds |
+| bench | `scripts/nightly-bench.py`: a time over the ceiling, which the check must refuse | a benchmark that did not run |
+| clean-machine install (weekly) | a release tag that does not exist, which the install must refuse | the script stops at the first step that does not answer |
+
+A new scheduled job gets a planted fault of its own.
+
+A manual run
 (`gh workflow run nightly.yml -f jobs=<job>`) can run one group alone: `all`
 (the default, and what the schedule runs), `mutation` (auth, bus and
-artifacts), `store` (the store plan and its shards), `bench` or `fuzz`. A full
+artifacts), `store` (the store plan and its shards), `bench`, `fuzz` or `kani`. A full
 night holds most of the runner pool for hours, so rerun only the part you need.
 
 ### Nightly mutation testing
@@ -264,7 +280,7 @@ The nightly jobs report them; they are findings, not failures.
   build a dependency (2026-11-01: sqlx-core, E0391). Move it forward on purpose
   and run the job (`jobs: fuzz`) when you do.
 - **Every target runs.** The job builds every target in `cargo +nightly fuzz
-  list`, then fuzzes each for `FUZZ_SECONDS` (300) with its seeds and
+  list`, finds the crash in `planted_fault`, then fuzzes each of the others for `FUZZ_SECONDS` (300) with its seeds and
   `fuzz/json.dict`. A target that fails does not stop the others.
 - **The corpus carries over.** The job restores the newest saved
   `fuzz/corpus` from the Actions cache before fuzzing and saves it afterwards,

@@ -649,6 +649,15 @@ fn apply_route_defaults(
             "claim_lease_id": uuid::Uuid::nil()
         }));
     }
+    if path == "/threads/{id}/claim/checkpoint" && method == "POST" {
+        return b.json(&json!({
+            "claim_lease_id": uuid::Uuid::nil(),
+            "next_step": "run the tests"
+        }));
+    }
+    if path == "/threads/{id}/question/answer" && method == "POST" {
+        return b.json(&json!({ "question_id": uuid::Uuid::nil(), "option": 0 }));
+    }
     if path == "/threads/{id}/claim/release" && method == "POST" {
         return b.json(&json!({
             "claim_lease_id": uuid::Uuid::nil()
