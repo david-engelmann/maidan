@@ -29,8 +29,11 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
 echo "== a proof that is false on purpose =="
+# Kani also exits nonzero when the verifier itself breaks, so the assertion it
+# failed has to be the planted one.
 if (cd scripts/fixtures/planted && cargo kani --output-format terse) >"$log" 2>&1 ||
-  ! grep -q 'Verification failed for - proofs::planted_fault' "$log"; then
+  ! grep -q 'Verification failed for - proofs::planted_fault' "$log" ||
+  ! grep -F 'Failed Checks: assertion failed: n < u8::MAX' "$log"; then
   cat "$log"
   echo "::error title=kani::Kani did not fail the planted proof, so its verdict on the others means nothing"
   exit 1
