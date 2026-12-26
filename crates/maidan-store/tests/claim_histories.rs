@@ -149,10 +149,14 @@ impl Made {
     }
 
     /// Whether this call may have held `thread`'s row while it ran. A
-    /// `claim_next` or a reaper can lock a row it then leaves alone.
-    fn may_lock(&self, thread: usize) -> bool {
+    /// `claim_next` or a reaper can lock a row it then leaves alone, but the
+    /// reaper only picks one whose claim had lapsed.
+    fn may_lock(&self, thread: usize, all: &[&Made]) -> bool {
         match self.call {
-            Call::ClaimNext { .. } | Call::Reap => true,
+            Call::ClaimNext { .. } => true,
+            Call::Reap => all.iter().any(|m| {
+                matches!(m.call, Call::Lapse(_)) && m.thread == Some(thread) && m.start < self.end
+            }),
             Call::Read { .. } | Call::CountMine => false,
             _ => self.thread == Some(thread),
         }
@@ -192,11 +196,15 @@ struct Task {
 impl Task {
     /// Whether `claim_next` offers it to `member`.
     fn offered(&self, member: usize, letting_go: bool) -> bool {
-        let open = match self.held {
-            None => self.failed < MAX_FAILED_CLAIMS,
-            Some(h) => h.lapsed && self.failed + 1 < MAX_FAILED_CLAIMS,
-        };
-        open && (letting_go || !self.held_back[member])
+        let free = self.held.is_none_or(|h| h.lapsed);
+        free && !self.spent() && (letting_go || !self.held_back[member])
+    }
+
+    /// Whether it failed too often, counting a lapsed claim as the failure
+    /// it is about to be.
+    fn spent(&self) -> bool {
+        let lapsed = self.held.is_some_and(|h| h.lapsed);
+        self.failed + i64::from(lapsed) >= MAX_FAILED_CLAIMS
     }
 
     fn live_under(&self, member: usize, lease: Option<ClaimLeaseId>) -> bool {
@@ -241,8 +249,8 @@ impl Model {
             (Call::Claim { .. }, answer) => {
                 let task = &mut self.0[on];
                 match answer {
-                    Answer::Refused => task.failed >= MAX_FAILED_CLAIMS,
-                    Answer::Nothing => task.held.is_some(),
+                    Answer::Refused => task.spent(),
+                    Answer::Nothing => task.held.is_some() && !task.spent(),
                     Answer::Took { lease, .. } => {
                         let free = task.held.is_none() && task.failed < MAX_FAILED_CLAIMS;
                         task.give(who, *lease, false);
@@ -321,7 +329,7 @@ fn explain(history: &[Vec<Made>], members: &[MemberId]) -> Result<(), String> {
                             continue;
                         }
                         for t in 0..THREADS {
-                            beside.locked[t] |= other.may_lock(t);
+                            beside.locked[t] |= other.may_lock(t, &all);
                             beside.letting_go[t] |= other.member == made.member
                                 && matches!(other.call, Call::Release(_))
                                 && other.thread == Some(t);
@@ -850,9 +858,23 @@ mod the_search {
             // The other task is on offer and nothing touches it.
             assert_eq!(hand.explained(), fits);
         }
-        let mut hand = Hand::new();
-        hand.add(0, (0, 2), Call::Reap, None, Answer::Reaped(Vec::new()))
-            .add(1, (1, 3), NEXT, None, Answer::Nothing);
-        assert!(hand.explained(), "a reaper may lock any of them");
+    }
+
+    #[test]
+    fn a_reaper_hides_a_task_only_once_its_claim_had_lapsed() {
+        let lapse = Call::Lapse(Token::Newest);
+        for lapsed in 0..=THREADS {
+            let mut hand = Hand::new();
+            for thread in 0..lapsed {
+                let at = 4 * thread as u64;
+                let lease = ClaimLeaseId::new();
+                hand.add(0, (at, at + 1), NEXT, None, Answer::Took { thread, lease })
+                    .add(2, (at + 2, at + 3), lapse, None, Answer::Done);
+                hand.history[2].last_mut().expect("the lapse").thread = Some(thread);
+            }
+            hand.add(0, (20, 22), Call::Reap, None, Answer::Reaped(Vec::new()))
+                .add(1, (21, 23), NEXT, None, Answer::Nothing);
+            assert_eq!(hand.explained(), lapsed == THREADS, "{lapsed} lapsed");
+        }
     }
 }

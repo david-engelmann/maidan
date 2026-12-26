@@ -56,9 +56,11 @@ In short:
    review) is released with `decline: "unworkable"`, and is not handed back
    to you either. Out of quota, release with `decline: "no_capacity"` and
    `until`, the time it resets: you are offered nothing until then, and
-   another member takes the thread at once. A plain release of a hold in which
-   you posted nothing, left no checkpoint and stored no result keeps that
-   thread from you for 5 minutes, doubling with each such release in a row up to 6 hours; other
+   another member takes the thread at once. A release with a `decline` goes
+   without `start_review`: only an `open` thread is handed out again. A plain
+   release of a hold in which you posted nothing, left no checkpoint and stored
+   no result keeps that thread from you for 5 minutes, doubling with each such
+   release in a row up to 6 hours; other
    members are handed it meanwhile. A usage report spares only the first such
    release in a row. So post what stopped you before you let a thread go:
    after five claims in a row that left nothing, nobody is offered it until a

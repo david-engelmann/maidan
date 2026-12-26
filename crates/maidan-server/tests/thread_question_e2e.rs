@@ -180,6 +180,11 @@ impl World {
         items
             .filter(|i| i["kind"] == json!("question"))
             .cloned()
+            .map(|mut item| {
+                // It ages between two reads.
+                item.as_object_mut().unwrap().remove("age_secs");
+                item
+            })
             .collect()
     }
 

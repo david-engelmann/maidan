@@ -947,6 +947,15 @@ async fn serve(from_files: Vec<&'static str>) -> anyhow::Result<()> {
         );
     }
 
+    // Operator alerts (`MAIDAN_OPS_ALERT_CHANNEL`): a background loop that
+    // panics or stalls says so in that Slack channel, and boot says it is
+    // wired. A stack that scrapes no /metrics has no other alert route.
+    // Armed before the loops below start: an alert raised while they are off
+    // is dropped, and the reaper asks about a failing task only once.
+    if let Some(channel) = maidan_server::ops_alert::arm(&state) {
+        tokio::spawn(maidan_server::ops_alert::run(channel));
+    }
+
     // Background projector-egress worker: drains the durable egress queue with
     // retry/backoff + dead-lettering. Runs whenever something could send: a
     // sender of the server's own, or the key that opens the connections
@@ -1085,25 +1094,6 @@ async fn serve(from_files: Vec<&'static str>) -> anyhow::Result<()> {
         tokio::spawn(async move {
             maidan_server::change_sweep::run(sweep_state, interval).await;
         });
-    }
-
-    // Operator alerts (`MAIDAN_OPS_ALERT_CHANNEL`): a background loop that
-    // panics or stalls says so in that Slack channel, and boot says it is
-    // wired. A stack that scrapes no /metrics has no other alert route.
-    match (
-        maidan_server::ops_alert::channel_from_env(),
-        state.slack_sender.is_some(),
-    ) {
-        (Some(channel), true) => {
-            let alert_state = state.clone();
-            tokio::spawn(async move {
-                maidan_server::ops_alert::run(alert_state, channel).await;
-            });
-        }
-        (Some(_), false) => tracing::warn!(
-            "MAIDAN_OPS_ALERT_CHANNEL is set but no Slack sender is configured; operator alerts are off"
-        ),
-        (None, _) => {}
     }
 
     // Background wait-timer sweeper: opt-in via `MAIDAN_WAIT_SWEEP_TICK_SECS`.
