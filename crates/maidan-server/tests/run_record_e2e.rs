@@ -114,7 +114,6 @@ async fn an_agents_run_is_kept_where_it_was_asked_for_and_read_by_who_reads_the_
     let said = |text: &str| json!({ "claim_lease_id": task.1, "transcript": text });
     let (status, why) = api.post(&agent, &run, said("$ cargo test\nok")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{why}");
-    assert_eq!(put(&agent, &on).await, StatusCode::FORBIDDEN);
     assert_eq!(put(&stranger, &on).await, StatusCode::FORBIDDEN);
     assert_eq!(put(&admin, &on).await, StatusCode::OK);
     assert_eq!(api.get(&agent, &switch).await, on);

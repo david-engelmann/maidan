@@ -60,6 +60,7 @@ export type CiStatus = "pending" | "success" | "failure" | "unreadable";
 export type CiUnproven = "workflows_differ" | "no_actions_job" | "workflows_unread";
 export type ClaimCheckpoint = { branch?: string | null; current_claim: boolean; done?: string | null; head_sha?: string | null; next_step?: string | null; provenance: string; remaining?: string | null; written_at: string; written_by: MemberId; };
 export type ClaimedThread = Thread & { pin: StrongRef; };
+export type ClaimEnd = "released" | "lapsed" | "taken" | "closed";
 export type ClaimLeaseId = string;
 export type ClaimNextThread = { engine?: null | TaskEngine; kind?: null | TaskKind; lane?: null | TaskLane; lease_secs?: number | null; repo?: string | null; };
 export type ClaimThread = Record<string, unknown>;
@@ -179,6 +180,7 @@ export type IntakeTriageDecision = "accept" | "reject";
 export type InviteMintedView = { entry: WaitlistEntryView; invite_expires_at: string; invite_token: string; signup_path: string; };
 export type JoinWaitlistRequest = { consent: boolean; email: string; turnstile_token?: string | null; use_case: string; website?: string | null; };
 export type JudgmentAnswer = "yes" | "no" | "unsettled";
+export type KeepRunRecord = { claim_lease_id: string; transcript: string; };
 export type KindCensus = { channel_id?: null | ChannelId; counts: KindCount[]; thread_id?: null | ThreadId; total: number; workspace_id: WorkspaceId; };
 export type KindCount = { count: number; kind: EventKind; };
 export type LandColor = "green" | "amber" | "red";
@@ -355,6 +357,7 @@ export type RiskRollup = SliceNumbers & { threat_model: boolean; };
 export type RoomCard = { $type: string; handle?: string | null; uri: string; workspace_id: WorkspaceId; };
 export type RoomDiscovery = { $type: string; handle_is_alias: boolean; id_kind: string; uri_template: string; };
 export type RunOccupancy = { blocked: number; claimed: number; open: number; parent_run_id: string; queued: number; working: number; };
+export type RunRecord = { recorded_at: string; sha256: string; size_bytes: number; };
 export type SearchHit = { author_id: MemberId; body: string; channel_id: ChannelId; embedding_model?: string | null; message_id: MessageId; posted_at: string; rank: number; score: number; snippet: string; thread_id: ThreadId; workspace_id: WorkspaceId; };
 export type SearchMode = "lexical" | "semantic" | "hybrid";
 export type SearchProgress = { backfill_percent: number; behind: number; event_log_head: number; tap_cursor: number; };
@@ -456,6 +459,7 @@ export type ThreadResult = { produced_at: string; produced_by: MemberId; result:
 export type ThreadResultView = { deliveries: ResultDelivery[]; delivery_state: string; produced_at: string; produced_by: MemberId; result: Record<string, unknown>; thread_id: ThreadId; };
 export type ThreadReview = { actor_id?: null | MemberId; created_at: string; decision: ReviewDecision; dismissed_at?: string | null; evidence_root?: string | null; head_sha?: string | null; note?: string | null; reviewer_id: MemberId; thread_id: ThreadId; updated_at: string; };
 export type ThreadReviewRequirement = { created_at: string; max_rounds: number; required_count: number; thread_id: ThreadId; updated_at: string; };
+export type ThreadRun = { acknowledged_at?: string | null; claimed_at: string; ended_as?: null | ClaimEnd; ended_at?: string | null; member_id: MemberId; record?: null | RunRecord; };
 export type ThreadState = "open" | "in_review" | "closed" | "archived";
 export type ThreadStatusDeclaration = { declared_at: string; declared_by: MemberId; note: string; status: DeclaredStatus; thread_id: ThreadId; };
 export type ThreadSteer = { steer: string; steered_at: string; steered_by: MemberId; thread_id: ThreadId; };
@@ -521,6 +525,7 @@ export type WorkspaceInviteId = string;
 export type WorkspaceInviteRole = "viewer" | "member";
 export type WorkspacePurgeResult = { api_tokens_revoked: number; artifact_shas?: string[]; artifacts_removed: number; content_keys_destroyed: number; embeddings_removed: number; events_removed: number; messages_purged: number; messages_tombstoned: number; occurred_at: string; references_removed: number; workspace_id: WorkspaceId; };
 export type WorkspaceReviewChildren = { review_children: ReviewChildren; };
+export type WorkspaceRunRecords = { enabled: boolean; };
 export type WorkspaceSuspension = { reason: string; suspended_at: string; suspended_by?: null | MemberId; workspace_id: WorkspaceId; };
 export type WorkspaceUniqueThreadAttributes = { unique: UniqueAttributeKey[][]; };
 export type WorkspaceUsage = { channels: number; members: number; messages: number; threads: number; workspace_id: WorkspaceId; };
@@ -697,6 +702,7 @@ export type ApiRoute =
   | "GET /threads/{id}/reviewers"
   | "GET /threads/{id}/reviews"
   | "GET /threads/{id}/reviews/history"
+  | "GET /threads/{id}/runs"
   | "GET /threads/{id}/steer"
   | "GET /threads/{id}/tool-transcript"
   | "GET /threads/{id}/transitions"
@@ -748,6 +754,7 @@ export type ApiRoute =
   | "GET /workspaces/{id}/review-children"
   | "GET /workspaces/{id}/room"
   | "GET /workspaces/{id}/run-occupancy"
+  | "GET /workspaces/{id}/run-records"
   | "GET /workspaces/{id}/run-threads"
   | "GET /workspaces/{id}/slots"
   | "GET /workspaces/{id}/spawn-budget"
@@ -868,6 +875,7 @@ export type ApiRoute =
   | "POST /threads/{id}/claim/checkpoint"
   | "POST /threads/{id}/claim/release"
   | "POST /threads/{id}/claim/renew"
+  | "POST /threads/{id}/claim/run-record"
   | "POST /threads/{id}/close-abandoned"
   | "POST /threads/{id}/context/snapshot"
   | "POST /threads/{id}/deliveries/{did}/replay"
@@ -977,6 +985,7 @@ export type ApiRoute =
   | "PUT /workspaces/{id}/repo-pauses"
   | "PUT /workspaces/{id}/retention"
   | "PUT /workspaces/{id}/review-children"
+  | "PUT /workspaces/{id}/run-records"
   | "PUT /workspaces/{id}/slots"
   | "PUT /workspaces/{id}/spawn-budget"
   | "PUT /workspaces/{id}/unique-thread-attributes"

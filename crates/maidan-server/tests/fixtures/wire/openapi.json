@@ -1804,6 +1804,16 @@
         ],
         "type": "object"
       },
+      "ClaimEnd": {
+        "description": "How a claim ended.",
+        "enum": [
+          "released",
+          "lapsed",
+          "taken",
+          "closed"
+        ],
+        "type": "string"
+      },
       "ClaimLeaseId": {
         "format": "uuid",
         "type": "string"
@@ -5195,6 +5205,25 @@
           "unsettled"
         ],
         "type": "string"
+      },
+      "KeepRunRecord": {
+        "additionalProperties": false,
+        "description": "Keep a transcript of what the agent did under a claim the caller holds or\nheld.\nRemove secrets before sending it: the server refuses only the token it came\nwith and the shapes its credential guard knows.",
+        "properties": {
+          "claim_lease_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "transcript": {
+            "description": "UTF-8 text, at most 1 MiB. Cut the middle out of a longer one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_lease_id",
+          "transcript"
+        ],
+        "type": "object"
       },
       "KindCensus": {
         "description": "EventKind distribution for a workspace (optionally narrowed to a channel\nor thread). Zero-count kinds are omitted; [`KindCensus::total`] is the\ndenominator.",
@@ -10230,6 +10259,28 @@
         ],
         "type": "object"
       },
+      "RunRecord": {
+        "description": "The transcript kept for one claim. `GET /artifacts/{sha256}` answers it to\nwhoever may read the thread.",
+        "properties": {
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "size_bytes",
+          "recorded_at"
+        ],
+        "type": "object"
+      },
       "SearchHit": {
         "description": "Search hit (`GET /workspaces/{wid}/search`). `rank` is backend-specific\n(higher is better within one response). `score` is normalized to `[0, 1]`\nand comparable across Postgres and SQLite within the same `mode`.",
         "properties": {
@@ -13441,6 +13492,60 @@
         ],
         "type": "object"
       },
+      "ThreadRun": {
+        "description": "One claim of a thread, from when it was taken to how it ended.",
+        "properties": {
+          "acknowledged_at": {
+            "description": "When the holder said it had started. Absent when it never did.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_as": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimEnd"
+              }
+            ]
+          },
+          "ended_at": {
+            "description": "Absent while the claim is still held.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "member_id": {
+            "$ref": "#/components/schemas/MemberId"
+          },
+          "record": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RunRecord",
+                "description": "The transcript, when the holder left one and it was not erased since."
+              }
+            ]
+          }
+        },
+        "required": [
+          "member_id",
+          "claimed_at"
+        ],
+        "type": "object"
+      },
       "ThreadState": {
         "enum": [
           "open",
@@ -15402,6 +15507,19 @@
         },
         "required": [
           "review_children"
+        ],
+        "type": "object"
+      },
+      "WorkspaceRunRecords": {
+        "additionalProperties": false,
+        "description": "Whether a workspace keeps run records, read and set by\n`/workspaces/{id}/run-records`.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -28382,6 +28500,101 @@
         ]
       }
     },
+    "/threads/{id}/claim/run-record": {
+      "post": {
+        "operationId": "keep_run_record",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepRunRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRecord"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Keep a transcript of a claim the caller holds or held",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/threads/{id}/close-abandoned": {
       "post": {
         "description": "Closes an open or in-review thread as a duplicate, abandoned, or\nsuperseded. Allowed for the thread's producer, its claim holder, or a\nmaintainer. A thread with a result keeps every landing gate; a thread\nwith no result skips the review gates. A duplicate records a\n`duplicates` reference to `duplicate_of`; a superseded thread records\n`duplicate_of supersedes` it. Each open dependent of a duplicate or\nsuperseded thread then depends on `duplicate_of` instead and gets a\nnotice, unless the move would make a cycle; an abandoned thread's\ndependents keep waiting. Audited as `thread.close_abandoned`.\n\nA superseded thread with `duplicate_of` hands the open pull requests the\nchange flow opened for it (not a watched or session-registered one) to\n`duplicate_of`: they stay open and in the merge queue, and that thread's\nrounds deliver to them and its cancel withdraws them. Each move is\naudited as `thread.pull_handed_off` and noticed on both threads. It is\nrefused (409, naming the pull request) when `duplicate_of` is not open or\nin review, or already tracks an open pull request in the same\nrepository. Every other close withdraws the pull requests: out of the\nmerge queue, then closed with a comment naming the reason.",
@@ -33305,6 +33518,71 @@
         "summary": "List every verdict submitted on a thread",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/threads/{id}/runs": {
+      "get": {
+        "operationId": "list_thread_runs",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ThreadRun"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Every claim of the thread, newest first, with the transcript each left",
+        "tags": [
+          "threads"
         ]
       }
     },
@@ -42019,6 +42297,161 @@
           }
         ],
         "summary": "Get a producer run's occupancy",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/workspaces/{id}/run-records": {
+      "get": {
+        "operationId": "get_workspace_run_records",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRunRecords"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Whether the workspace keeps run records",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "operationId": "set_workspace_run_records",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRunRecords"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRunRecords"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn run records on or off: whether a runner keeps a transcript of each claim",
         "tags": [
           "workspaces"
         ]
