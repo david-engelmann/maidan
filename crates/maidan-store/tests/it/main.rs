@@ -557,6 +557,9 @@ mod share_tickets;
 #[path = "../skill_routing.rs"]
 mod skill_routing;
 
+#[path = "../slack_accounts.rs"]
+mod slack_accounts;
+
 #[path = "../slack_links.rs"]
 mod slack_links;
 
