@@ -3372,6 +3372,22 @@ pub trait AssignmentStore: Send + Sync {
         limit: i64,
     ) -> Result<Vec<StoredEvent>, StoreError>;
 
+    /// Ask a person about up to `limit` tasks whose claims came to nothing
+    /// [`maidan_types::MAX_FAILED_CLAIMS`] times in a row: one pending gate of
+    /// kind [`maidan_types::ApprovalGateKind::FailedClaims`] on each that has
+    /// none, requested on account of whoever held it last. Returns each gate's
+    /// `ApprovalRequested`, appended in the same transaction. A claim fails
+    /// when its lease lapses on an open thread, when a plain release finds no
+    /// message of the holder's and no result from the hold, or when it is
+    /// declined as `unworkable`; a release that finds either, any change of
+    /// the thread's state, and an answer to the gate start the count again.
+    /// `claim_next` stops offering the thread at the limit, before the gate
+    /// opens, and a claim or assignment by name is refused. Any answer forgets
+    /// the failures, with the backoffs and `unworkable` declines they left on
+    /// members; declining or cancelling then parks the thread. Concurrent
+    /// callers open one gate between them.
+    async fn open_failed_claim_gates(&self, limit: i64) -> Result<Vec<StoredEvent>, StoreError>;
+
     /// Report up to `limit` leased claims taken before `claimed_before` whose
     /// holder has not acknowledged them, appending a `ClaimUnacknowledged`
     /// for each in the same transaction. Only open, live threads whose lease
@@ -3481,7 +3497,10 @@ pub trait AssignmentStore: Send + Sync {
     ///
     /// With a `decline`, the holder also says it will not work this thread,
     /// and `claim_next` stops handing it to this member (other members are
-    /// unaffected). The decline is written in the release's transaction, so
+    /// unaffected). A `NoCapacity` decline is about the member and not the
+    /// thread: `claim_next` offers the member nothing at all until the time it
+    /// named, or for [`maidan_types::NO_CAPACITY_DEFAULT_SECS`], and a direct
+    /// claim it wins ends that. The decline is written in the release's transaction, so
     /// only the holder of the live lease can record one. An `own_family`
     /// decline needs a review that names its author's family; on any other
     /// thread it is refused with `Conflict` and nothing is released. The

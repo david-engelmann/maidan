@@ -11,6 +11,8 @@
 //! stay in [`crate::claim_next`]. They depend on who is asking, not on the
 //! thread.
 
+use maidan_types::MAX_FAILED_CLAIMS;
+
 /// The parts each backend spells its own way.
 pub(crate) struct ThreadSql<'a> {
     /// The current time, compared with a lease deadline.
@@ -124,14 +126,62 @@ pub(crate) fn deferred(now: &str) -> String {
     crate::footprints::deferred("cand.id", now)
 }
 
+/// Its claims came to nothing [`MAX_FAILED_CLAIMS`] times in a row. A lapsed
+/// claim still on the thread is counted as the failure it is about to be: the
+/// claim reaper ends it, and handing the thread to a new claimer first would
+/// give it one attempt more.
+pub(crate) fn spent(now: &str) -> String {
+    let before_last = MAX_FAILED_CLAIMS - 1;
+    format!(
+        "(cand.failed_claims >= {MAX_FAILED_CLAIMS}
+          OR (cand.failed_claims >= {before_last} AND cand.assignee_id IS NOT NULL
+              AND cand.assignment_expires_at IS NOT NULL
+              AND cand.assignment_expires_at < {now}))"
+    )
+}
+
+/// A person has been asked about `cand`'s failed claims and has not answered.
+pub(crate) const ASKED_ABOUT_FAILED_CLAIMS: &str = "EXISTS (SELECT 1 FROM maidan_approval_gates g
+                        WHERE g.thread_id = cand.id AND g.kind = 'failed_claims'
+                          AND g.state = 'pending')";
+
+/// `SELECT` of the open, unheld threads at the failed-claim limit that no
+/// person has been asked about, longest waiting first, `limit` at most: each
+/// with its scope, its count, and `asked_for`, the member the question is put
+/// down to (who held it last, or failing that whose thread it is). One an
+/// operator parked is left out, since a person has already acted on it.
+pub(crate) fn unasked_spent_threads(limit: &str) -> String {
+    let asked_for = "COALESCE(
+              (SELECT w.member_id FROM maidan_thread_workers w
+               WHERE w.thread_id = cand.id AND w.last_held_seq IS NOT NULL
+               ORDER BY w.last_held_seq DESC LIMIT 1),
+              cand.owner_id, cand.created_by)";
+    // `failed_claims > 0` is the partial index's own condition, which SQLite
+    // wants to see spelled out before it uses the index.
+    format!(
+        "SELECT cand.id, cand.channel_id, ch.workspace_id, cand.failed_claims,
+                {asked_for} AS asked_for
+         FROM maidan_threads cand
+         JOIN maidan_channels ch ON ch.id = cand.channel_id
+         WHERE cand.failed_claims > 0 AND cand.failed_claims >= {MAX_FAILED_CLAIMS}
+           AND cand.state = 'open' AND cand.tombstoned_at IS NULL
+           AND cand.assignee_id IS NULL
+           AND NOT {PARKED} AND NOT {ASKED_ABOUT_FAILED_CLAIMS}
+           AND {asked_for} IS NOT NULL
+         ORDER BY cand.updated_at ASC, cand.id ASC
+         LIMIT {limit}"
+    )
+}
+
 /// Kept off the queue until someone acts (parked, out of budget, already
-/// finished, a live duplicate, or a likely duplicate of an issue in review):
-/// queue depth's `unclaimable`.
+/// finished, a live duplicate, a likely duplicate of an issue in review, or
+/// claimed to no end too many times in a row): queue depth's `unclaimable`.
 pub(crate) fn withheld(sql: &ThreadSql<'_>) -> String {
     format!(
-        "({PARKED} OR {DUPLICATE} OR {ISSUE_IN_REVIEW} OR {} OR {})",
+        "({PARKED} OR {DUPLICATE} OR {ISSUE_IN_REVIEW} OR {} OR {} OR {})",
         over_budget(sql),
-        finished(sql)
+        finished(sql),
+        spent(sql.now)
     )
 }
 

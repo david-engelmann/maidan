@@ -47,6 +47,9 @@
 //! reports its usage and should get its thread back at once, but a seat that
 //! spends on a thread and lets go of it again with nothing to show (a model
 //! whose every tool call was refused, say) was re-handed it every few minutes.
+//! A member that released a claim saying it has no capacity is handed nothing
+//! at all until the time it named ([`out_of_capacity`]); everyone else is still
+//! handed the thread it let go of.
 //! A thread whose attributes name a `preferred_claimant` goes to that member
 //! first: until its `prefer_until`, no other member is handed it while that
 //! member may take it ([`preferred_elsewhere`]), and among work of equal aged
@@ -311,9 +314,10 @@ pub(crate) fn refuse_far_preference(
 }
 
 /// True when `member` may be handed `cand` at all, whoever else it is kept
-/// for: it has every skill the thread requires, is not frozen, is not of the
-/// model family that wrote the change a review reviews, has not declined it
-/// as its own family's, and is not [`backed_off`] from it at `clock`
+/// for: it has every skill the thread requires, is not frozen, is not
+/// [`out_of_capacity`], is not of the model family that wrote the change a
+/// review reviews, has not declined it, and is not [`backed_off`] from it at
+/// `clock`
 /// (compared by `later_than`, as [`ClaimSql`] spells both). `member` is any
 /// SQL naming a member id, so [`preferred_elsewhere`] asks it of the
 /// preferred claimant.
@@ -321,6 +325,7 @@ pub(crate) fn may_take(member: &str, clock: &str, later_than: &str) -> String {
     let refused = crate::review_family::refused_to(member);
     let declined = crate::review_family::declined_by(member);
     let backed_off = backed_off(member, clock, later_than);
+    let out_of_capacity = out_of_capacity(member, clock, later_than);
     format!(
         "(NOT EXISTS (
                SELECT 1 FROM maidan_thread_required_skills trs
@@ -334,8 +339,27 @@ pub(crate) fn may_take(member: &str, clock: &str, later_than: &str) -> String {
                SELECT 1 FROM maidan_member_freezes f WHERE f.member_id = {member}
            )
            AND NOT {refused}
+           AND NOT {out_of_capacity}
            AND NOT {declined}
            AND NOT {backed_off})"
+    )
+}
+
+/// True when `member` released a claim saying it has no capacity
+/// ([`maidan_types::ClaimDecline::NoCapacity`]) until a time still ahead of
+/// `clock`. It names no thread: a claimant whose quota ran out can work none
+/// of them, so handing it the next one only moves the same release along the
+/// queue. Read by `claim_next`, and by a queue count for that member as its
+/// claimer; a direct claim or assign is the caller's explicit choice, and the
+/// member's own direct claim ends the hold.
+pub(crate) fn out_of_capacity(member: &str, clock: &str, later_than: &str) -> String {
+    let still_out = later_than
+        .replace("{col}", "oc.no_capacity_until")
+        .replace("{t}", clock);
+    format!(
+        "EXISTS (SELECT 1 FROM maidan_members oc
+                 WHERE oc.id = {member} AND oc.no_capacity_until IS NOT NULL
+                   AND {still_out})"
     )
 }
 

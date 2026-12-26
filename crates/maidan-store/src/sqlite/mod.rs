@@ -31,6 +31,7 @@ mod erase_workspace;
 pub mod events;
 mod evidence;
 mod explorer;
+mod failed_claims;
 mod follows;
 mod footprints;
 mod fsm_hooks;

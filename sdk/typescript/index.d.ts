@@ -484,7 +484,7 @@ export interface ApprovalGate {
   /** `low`, `medium` or `high`. */
   risk?: string;
   decided_via?: unknown;
-  /** `request` or `review_round_cap`. */
+  /** `request`, `review_round_cap` or `failed_claims`. */
   kind?: string;
 }
 

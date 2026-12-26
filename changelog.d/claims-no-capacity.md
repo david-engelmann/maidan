@@ -1,0 +1,4 @@
+### A claimant out of quota says so, and until when
+
+- **Added:** `release_claim` takes `decline: "no_capacity"` with an optional `until`, over REST and MCP. The task goes to another member at once, and `claim_next` offers the releasing member nothing in the workspace until that time (30 minutes when none is named, 31 days at most). It is not an empty release and nothing is held against the member on the thread, so it may be handed the same task again once it is back. Its `claimable_by: me` queue count agrees, a thread kept for it by `preferred_claimant` goes to someone else, and a task it claims by name ends the hold early. The release carries a reason and a time and no text, so it cannot name the account or the credential that ran out.
+- **Added:** `POST /threads/{id}/claim/release` takes the `decline` that MCP already took (`own_family`, `unworkable`).
