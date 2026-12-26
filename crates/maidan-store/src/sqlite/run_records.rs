@@ -139,11 +139,7 @@ pub async fn list(pool: &SqlitePool, thread_id: ThreadId) -> Result<Vec<ThreadRu
          SELECT runs.member_id, runs.claimed_at, runs.acknowledged_at, runs.ended_at,
                 runs.ended_as, r.sha256, r.size_bytes, r.recorded_at
          FROM runs
-         JOIN maidan_threads t ON t.id = runs.thread_id
-         JOIN maidan_channels c ON c.id = t.channel_id
          LEFT JOIN maidan_run_records r ON r.lease_id = runs.lease_id
-              AND EXISTS (SELECT 1 FROM maidan_artifact_refs a
-                          WHERE a.workspace_id = c.workspace_id AND a.sha256 = r.sha256)
          ORDER BY runs.claimed_at DESC, runs.lease_id
          LIMIT ?2",
     )

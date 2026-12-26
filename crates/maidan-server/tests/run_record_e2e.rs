@@ -119,11 +119,16 @@ async fn an_agents_run_is_kept_where_it_was_asked_for_and_read_by_who_reads_the_
     assert_eq!(api.get(&agent, &switch).await, on);
 
     let shaped = format!("AKIA{}", "ABCD1234".repeat(2));
-    for leak in [&agent.token, &shaped] {
+    let own = (&agent.token, "the token it was sent with");
+    for (leak, reason) in [own, (&shaped, "an AWS access key id")] {
         let sent = said(&format!("$ env\nTOKEN={leak}"));
         let (status, why) = api.post(&agent, &run, sent).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(!why.to_string().contains(leak.as_str()), "{why}");
+        let why = why.to_string();
+        assert!(
+            why.contains(reason) && !why.contains(leak.as_str()),
+            "{why}"
+        );
     }
     let (status, _) = api.post(&person, &run, said("not mine")).await;
     assert_eq!(status, StatusCode::CONFLICT);
