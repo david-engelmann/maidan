@@ -864,6 +864,7 @@ connection.
 | `maidan_outbox_pending`, `maidan_outbox_quarantined` | Event publishing stuck |
 | `maidan_bus_listener_ok`, `maidan_bus_lag_total` | The `LISTEN` bus down; slow subscribers |
 | `maidan_claims_reaped_total`, `maidan_claims_stalled_total` | Agents dying or stalling |
+| `maidan_tasks_failed_claims_total` | Tasks held for a person after five claims in a row came to nothing |
 | `maidan_postgres_xid_age` | Transaction ids aging toward wraparound (writes stop near 2 billion) |
 | `maidan_postgres_dead_tuples` over `maidan_postgres_live_tuples` | Vacuum falling behind (bloat) |
 | `rate(maidan_postgres_wal_bytes[5m])` | WAL written per second |

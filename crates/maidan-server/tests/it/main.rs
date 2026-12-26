@@ -296,6 +296,9 @@ mod explicit_delivery_states_e2e;
 #[path = "../explorer_e2e.rs"]
 mod explorer_e2e;
 
+#[path = "../failed_claims_gate_e2e.rs"]
+mod failed_claims_gate_e2e;
+
 #[path = "../federation_e2e.rs"]
 mod federation_e2e;
 
@@ -646,6 +649,9 @@ mod registration_owner_e2e;
 
 #[path = "../reindex_job_e2e.rs"]
 mod reindex_job_e2e;
+
+#[path = "../release_claim_decline_e2e.rs"]
+mod release_claim_decline_e2e;
 
 #[path = "../release_own_claims_e2e.rs"]
 mod release_own_claims_e2e;

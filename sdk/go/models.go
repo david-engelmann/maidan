@@ -386,8 +386,8 @@ type ReviewStatus struct {
 }
 
 // ApprovalGate is a held gate. State is "pending", "accepted", "declined" or
-// "cancelled"; Risk "low", "medium" or "high"; Kind "request" or
-// "review_round_cap".
+// "cancelled"; Risk "low", "medium" or "high"; Kind "request",
+// "review_round_cap" or "failed_claims".
 type ApprovalGate struct {
 	ID               string     `json:"id"`
 	WorkspaceID      string     `json:"workspace_id"`

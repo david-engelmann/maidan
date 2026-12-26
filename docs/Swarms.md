@@ -624,8 +624,9 @@ reads as a change with no engine and no threat model.
 A claimant waits for work without polling: MCP
 `claim_next_workspace_thread` takes `wait_ms` (up to 300000). With nothing
 claimable it waits for work to become claimable (a new thread, a dependency
-finishing, a claim released or expiring, a thread reopened) and claims it,
-or answers null at the deadline. A session claimant calls it in a loop with
+finishing, a claim released or expiring, a thread reopened) and claims it.
+At the deadline it tries once more, for work that only time freed (a capacity
+hold or a backoff that ran out), and answers null if there is none. A session claimant calls it in a loop with
 `engine: "session"` and a long `wait_ms`, and needs no event stream of its
 own.
 
@@ -761,7 +762,14 @@ its result under the claim fence alone.
 A seat that cannot work a thread at all, because the head will not fetch or
 the thread names nothing to review, releases it with
 `decline: "unworkable"`, and is handed the next thread instead of the same
-one; every other seat is still handed it. A change's review children are
+one; every other seat is still handed it. A seat whose provider's quota ran
+out releases with `decline: "no_capacity"` and `until`, when the quota resets:
+the thread goes to another seat at once, and this one is offered nothing until
+then, instead of taking and dropping each thread in turn. A thread that no seat
+gets anywhere with stops after five claims in a row that lapsed, were let go
+with nothing to show or were declined `unworkable`: it is offered to nobody
+until a person answers the approval gate the server opens on it, and the
+operator channel hears of it once. A change's review children are
 cancelled when the change sweep settles its pull request, merged or closed
 without merging, so a review of a pull request that is gone never stands at
 the front of the queue (the queue hands out its oldest work first).
@@ -807,7 +815,7 @@ every member's `claimable_by: me` count agrees. From then on anyone may be
 handed it. A preferred member that could not be handed the thread keeps
 nothing back: one whose usage names the review's `author_family`, that
 declined the thread, that is backed off from it after an empty release, that
-is frozen, that cannot read the thread (it is not in the private channel or
+said it has no capacity, that is frozen, that cannot read the thread (it is not in the private channel or
 the DM), or that was erased or deactivated. A turn never holds work for a
 member who cannot have it. A preferred member at the workspace's WIP limit
 keeps its turn: it is busy, not refused, and `prefer_until` bounds the wait.

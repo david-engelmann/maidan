@@ -606,7 +606,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ApprovalGateKind",
-            "description": "Why the gate was opened. `request` is an agent's own ask. `review_round_cap`\nis the server asking a person whether a task that has been sent back\nenough times should go around again."
+            "description": "Why the gate was opened. `request` is an agent's own ask. The other two\nare the server asking a person whether a task goes back to the queue:\n`review_round_cap` when review has sent it back enough times, and\n`failed_claims` when enough claims of it in a row came to nothing."
           },
           "prompt": {
             "type": "string"
@@ -698,7 +698,8 @@
         "description": "Why an approval gate is open.",
         "enum": [
           "request",
-          "review_round_cap"
+          "review_round_cap",
+          "failed_claims"
         ],
         "type": "string"
       },
@@ -3168,6 +3169,15 @@
           "needs_review",
           "blocked",
           "done"
+        ],
+        "type": "string"
+      },
+      "DeclineReason": {
+        "description": "Why a claimant released a claim it will not work, as a request spells it.\nRecorded with the release ([`ClaimDecline`]) so `claim_next` does not hand\nthe same thread straight back.\nWithout it a seat with no usage evidence yet passes the review-family\nguard on every pass and is handed the oldest review it just refused.",
+        "enum": [
+          "own_family",
+          "unworkable",
+          "no_capacity"
         ],
         "type": "string"
       },
@@ -8780,11 +8790,30 @@
       },
       "ReleaseClaim": {
         "additionalProperties": false,
-        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token.",
+        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token. `decline` says why the holder\nwill not work it; there is no free text, so nothing here can carry the\nname of an account or a credential.",
         "properties": {
           "claim_lease_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "decline": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DeclineReason",
+                "description": "Why you will not work this thread. `own_family` (a review of your own\nmodel family's change) and `unworkable` stop `claim-next` handing you\nthis thread; `no_capacity` stops it handing you anything until `until`.\nOmit for a plain release."
+              }
+            ]
+          },
+          "until": {
+            "description": "With `no_capacity` only: when you can work again, at most 31 days\nahead. Omitted, 30 minutes. Claiming a thread directly ends it early.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -27387,7 +27416,7 @@
                 }
               }
             },
-            "description": "Claim released back to the queue (current holder with the matching fencing token)"
+            "description": "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

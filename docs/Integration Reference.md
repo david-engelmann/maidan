@@ -1487,8 +1487,21 @@ its release; a thread that is not a review naming its `author_family` refuses
 the decline and stays claimed. A thread you cannot work at all, because its
 head would not fetch or it names nothing to work on, is released with
 `decline: "unworkable"`: any thread may be declined so, and `claim_next` and
-your `claimable_by: me` count skip it for you alone. The assignment event's note records the decline. MCP only;
-`POST /threads/{id}/claim/release` takes no decline.
+your `claimable_by: me` count skip it for you alone.
+
+When nothing is wrong with the thread but you can work none (your provider's
+quota is spent), release it with `decline: "no_capacity"` and `until`, the RFC
+3339 time you will be back. `claim_next` offers you nothing in the workspace
+until then and your `claimable_by: me` count is 0; another member may take the
+thread at once. Nothing is held against you on it, so you may be handed it
+again later. Without `until` the hold is 30 minutes; 31 days is the most it may
+be, and a time already past holds nothing. A later release that names a time
+replaces the hold, one that names none never shortens it, and claiming a thread
+by name ends it. A release has no field for text: say which limit was reached
+in your own logs, not here.
+
+`POST /threads/{id}/claim/release` takes the same `decline` and `until`. The
+assignment event's note records the decline.
 
 A plain release (no decline) of a hold in which you posted no message of your
 own on the thread and stored no result is an empty release. After one,
@@ -1504,6 +1517,20 @@ it, a claimant that cannot work at all (its model provider out of balance,
 say) was handed the same thread back on every pass, since the queue favours
 the thread's last holder, and a seat whose every tool call was refused spent a
 full run on it each time.
+
+A task cannot fail forever. When five claims of it in a row come to nothing,
+whoever held them (the lease lapsed, the hold was an empty release, or it was
+declined `unworkable`), `claim_next` offers it to nobody, a claim or assignment
+that names it is refused with 409, and the server opens one approval gate of
+kind `failed_claims` asking a person whether to offer it again. Accepting gives
+it a full set of attempts; declining or cancelling parks it. A worker's token
+can do neither: accepting needs a person's signed-in session or
+`approval:grant`, declining one of those or `channel:admin`. A release with a
+message or a result starts the count again, and so does any change of the
+task's state, so say what stopped you before you let go: it breaks the run of
+failures, and the next worker reads it. `own_family`, `no_capacity` and
+`release_own_claims` count for nothing either way. In queue depth such a task
+is `unclaimable`.
 
 An exit you do not control (a crash, a kill, a host restart) takes the fencing
 tokens with the process, and the claims stay yours until each lease lapses. A

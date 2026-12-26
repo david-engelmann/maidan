@@ -3712,6 +3712,13 @@ macro_rules! store_delegations {
                 threads::reap_expired_claims(self.pool(), &self.claim_grace, now, limit).await
             }
 
+            async fn open_failed_claim_gates(
+                &self,
+                limit: i64,
+            ) -> Result<Vec<StoredEvent>, StoreError> {
+                failed_claims::open_gates(self.pool(), limit).await
+            }
+
             async fn report_unacknowledged_claims(
                 &self,
                 now: chrono::DateTime<chrono::Utc>,
