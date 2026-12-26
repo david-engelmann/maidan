@@ -1585,10 +1585,12 @@ that names it is refused with 409, and the server opens one approval gate of
 kind `failed_claims` asking a person whether to offer it again. Accepting gives
 it a full set of attempts; declining or cancelling parks it. A worker's token
 can do neither: accepting needs a person's signed-in session or
-`approval:grant`, declining one of those or `channel:admin`. A release with a
-message, a checkpoint or a result starts the count again, and so does any change of the
-task's state, so say what stopped you before you let go: it breaks the run of
-failures, and the next worker reads it. `own_family`, `no_capacity` and
+`approval:grant`, declining one of those or `channel:admin`. A plain
+release with a message, a checkpoint or a result starts the count again, so say what stopped
+you before you let go: it breaks the run of failures, and the next worker reads
+it. So does any change of the task's state, though a gate already open still
+has to be answered. An `unworkable` decline counts whatever you posted.
+`own_family`, `no_capacity` and
 `release_own_claims` count for nothing either way. In queue depth such a task
 is `unclaimable`.
 
