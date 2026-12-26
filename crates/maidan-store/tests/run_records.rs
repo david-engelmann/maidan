@@ -266,8 +266,7 @@ async fn run_suite(store: &dyn Store) {
 
 #[tokio::test]
 async fn a_run_is_recorded_for_its_claim_on_sqlite() {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
+    let pool = maidan_search::sqlite_pool_options()
         .connect("sqlite::memory:")
         .await
         .expect("sqlite");
