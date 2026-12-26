@@ -113,6 +113,9 @@ mod claim_failed_limit;
 #[path = "../claim_footprints.rs"]
 mod claim_footprints;
 
+#[path = "../claim_histories.rs"]
+mod claim_histories;
+
 #[path = "../claim_lane_routing.rs"]
 mod claim_lane_routing;
 
