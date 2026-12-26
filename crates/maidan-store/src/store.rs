@@ -3533,10 +3533,11 @@ pub trait AssignmentStore: Send + Sync {
 
     /// Keep a transcript of what the holder did under `lease_id` (Next 63).
     /// Its bytes are in the artifact store already; this writes the artifact's
-    /// row, the workspace's ref and the record together. Fenced as
-    /// [`Self::acknowledge_claim`] is. `Conflict` when the workspace has run
-    /// records off, or the claim has another transcript; the same one again
-    /// answers as the first did.
+    /// row, the workspace's ref and the record together.
+    /// [`StoreError::ClaimLost`] unless the claim is or was `member_id`'s: it
+    /// may have ended, since an agent can let go of it before it exits.
+    /// `Conflict` when the workspace has run records off, or the claim has
+    /// another transcript; the same one again answers as the first did.
     async fn keep_run_record(
         &self,
         thread_id: ThreadId,

@@ -9,7 +9,6 @@ use maidan_types::{
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use crate::claim_grace::ClaimGrace;
 use crate::error::StoreError;
 
 /// Whether the workspace keeps run records.
@@ -52,7 +51,6 @@ pub async fn set(
 /// `lease_id`. See [`crate::Store::keep_run_record`].
 pub async fn keep(
     pool: &SqlitePool,
-    grace: &ClaimGrace,
     thread_id: ThreadId,
     member_id: MemberId,
     lease_id: ClaimLeaseId,
@@ -60,21 +58,19 @@ pub async fn keep(
 ) -> Result<RunRecord, StoreError> {
     let now = crate::clock::db_now();
     let mut tx = super::artifacts::begin_sha_write(pool, &transcript.sha256).await?;
-    // A claim that is being released or taken over is waited for, then refused.
-    let held = sqlx::query(
-        "UPDATE maidan_threads SET updated_at = ?4
-         WHERE id = ?1 AND assignee_id = ?2 AND claim_lease_id = ?3 AND tombstoned_at IS NULL
-           AND (assignment_expires_at IS NULL OR assignment_expires_at >= ?5)",
+    // Live or ended: an agent that hands over and lets go itself is done
+    // before what it printed is.
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM maidan_threads
+                        WHERE id = ?1 AND assignee_id = ?2 AND claim_lease_id = ?3)
+             OR EXISTS (SELECT 1 FROM maidan_ended_claims
+                        WHERE thread_id = ?1 AND member_id = ?2 AND lease_id = ?3)",
     )
     .bind(thread_id.0)
     .bind(member_id.0)
     .bind(lease_id.0)
-    .bind(now.to_rfc3339())
-    .bind(grace.lease_clock(Utc::now()).to_rfc3339())
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
+    .fetch_one(&mut *tx)
+    .await?;
     if !held {
         tx.rollback().await?;
         return Err(super::threads::fence_refusal(pool, thread_id, lease_id).await?);

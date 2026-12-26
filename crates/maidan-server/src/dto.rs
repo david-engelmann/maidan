@@ -286,9 +286,10 @@ pub struct AcknowledgeClaim {
     pub claim_lease_id: uuid::Uuid,
 }
 
-/// Keep a transcript of what the agent did under the claim the caller holds.
+/// Keep a transcript of what the agent did under a claim the caller holds or
+/// held.
 /// Remove secrets before sending it: the server refuses only the token it came
-/// with.
+/// with and the shapes its credential guard knows.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeepRunRecord {

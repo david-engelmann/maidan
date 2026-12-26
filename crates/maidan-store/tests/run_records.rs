@@ -1,6 +1,6 @@
 //! What an agent did under a claim, kept beside the claim (Next 63), on both
-//! backends: only where the workspace turned it on, only by the claim's
-//! holder, once, and readable only by whoever may read the thread.
+//! backends: only where the workspace turned it on, only by whoever
+//! held the claim, once, and readable only by whoever may read the thread.
 
 use std::time::Duration;
 
@@ -151,6 +151,11 @@ async fn a_claims_holder_keeps_one_transcript_of_it(store: &dyn Store) {
     r.turn(store, true).await;
     let thread = r.task(store).await;
     let first = claim(store, thread, r.a).await;
+    // It let go of the claim itself, and then its output ended.
+    store
+        .release_claim_with_event(thread, r.a, first, None)
+        .await
+        .expect("release");
     let kept = keep(store, thread, r.a, first, "b1").await.expect("kept");
     assert_eq!(
         (kept.sha256.as_str(), kept.size_bytes),
@@ -165,14 +170,18 @@ async fn a_claims_holder_keeps_one_transcript_of_it(store: &dyn Store) {
         .await;
     assert!(!replaced.unwrap(), "a refusal keeps nothing");
 
-    store
-        .release_claim_with_event(thread, r.a, first, None)
-        .await
-        .expect("release");
     let next = claim(store, thread, r.b).await;
-    for (who, lease) in [(r.a, first), (r.a, next), (r.b, first)] {
-        let late = keep(store, thread, who, lease, "b3").await;
-        assert!(matches!(late, Err(StoreError::ClaimLost(_))), "{late:?}");
+    let elsewhere = r.task(store).await;
+    for (on, who, lease) in [
+        (thread, r.a, next),
+        (thread, r.b, first),
+        (elsewhere, r.a, first),
+    ] {
+        let not_theirs = keep(store, on, who, lease, "b3").await;
+        assert!(
+            matches!(not_theirs, Err(StoreError::ClaimLost(_))),
+            "{not_theirs:?}"
+        );
     }
 
     let runs = store.list_thread_runs(thread).await.expect("runs");

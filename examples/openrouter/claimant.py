@@ -38,6 +38,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "run-record"))
+import run_record  # noqa: E402
+
 MCP_REVISION = "2026-07-28"
 OPENROUTER = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 HARNESS = "openrouter"
@@ -538,10 +541,11 @@ def work(args, maidan, key):
     renewer = Renewer(maidan, thread_id, lease, args.lease_secs, checkout.stop)
     usage = {"input": 0, "output": 0, "cache_read": 0, "turns": 0}
     release = {"thread_id": thread_id, "claim_lease_id": lease}
+    messages: list[dict] = []
     try:
         maidan.tool("acknowledge_claim", {"thread_id": thread_id, "claim_lease_id": lease})
         renewer.start()
-        deliver(args, maidan, key, thread_id, repo, checkout, usage, renewer)
+        deliver(args, maidan, key, thread_id, repo, checkout, usage, renewer, messages)
         report_usage(args, maidan, thread_id, lease, usage)
         maidan.tool("transition_thread", {"thread_id": thread_id, "action": "start_review"})
     except Fatal as err:
@@ -551,6 +555,7 @@ def work(args, maidan, key):
             leave_unfinished(args, maidan, thread_id, lease, checkout, usage, err)
         raise
     finally:
+        keep_record(maidan, workspace, thread_id, lease, checkout, messages)
         renewer.stop.set()
         try:
             maidan.tool("release_claim", release)
@@ -579,6 +584,27 @@ def leave_unfinished(args, maidan, thread_id, lease, checkout, usage, why):
                          "Anywhere else, start from the base."})
 
 
+def keep_record(maidan, workspace, thread_id, lease, checkout, messages):
+    """Send what the model and its tools said, without secrets, when the
+    workspace keeps run records. A run never fails for want of its record."""
+    if not messages:
+        return
+    try:
+        status, asked = maidan.rest("GET", f"/workspaces/{workspace}/run-records")
+        if status != 200 or not asked.get("enabled"):
+            return
+        transcript = run_record.Transcript()
+        for message in messages:
+            transcript.feed(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+        secrets = run_record.secret_values({**os.environ, "MAIDAN_TOKEN": maidan.token}, [checkout.root])
+        status, answer = maidan.rest("POST", f"/threads/{thread_id}/claim/run-record",
+                                     {"claim_lease_id": lease, "transcript": transcript.text(secrets)})
+        if status != 201:
+            print(f"run record not kept: {status} {str(answer)[:200]}", file=sys.stderr)
+    except Exception as err:  # noqa: BLE001
+        print(f"run record not kept: {type(err).__name__}", file=sys.stderr)
+
+
 def repo_from_remote(checkout):
     url = checkout.git("remote", "get-url", "origin")
     match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
@@ -587,7 +613,7 @@ def repo_from_remote(checkout):
     return match.group(1)
 
 
-def deliver(args, maidan, key, thread_id, repo, checkout, usage, renewer):
+def deliver(args, maidan, key, thread_id, repo, checkout, usage, renewer, messages):
     context = maidan.tool("get_thread_context", {"thread_id": thread_id})
     opening = maidan.tool("list_messages", {"thread_id": thread_id, "limit": 1})
     opening = opening if isinstance(opening, list) else (opening or {}).get("messages", [])
@@ -623,7 +649,7 @@ def deliver(args, maidan, key, thread_id, repo, checkout, usage, renewer):
         f"Task thread (attributes: {json.dumps(attributes)}):\n\n"
         f"{json.dumps(context) if not isinstance(context, str) else context}"[:120_000]
     )
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task_text}]
+    messages += [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task_text}]
     answer = take_answer(maidan, thread_id)
     if answer:  # an earlier run asked, and let go before anyone answered
         messages.append({"role": "user", "content": answer})

@@ -62,10 +62,10 @@ pub async fn set_workspace_run_records(
     Ok(Json(body))
 }
 
-/// `POST /threads/:id/claim/run-record` — keep a transcript of the claim the
-/// caller holds. Refused with nothing stored when the workspace has run
-/// records off, the claim is not the caller's, or the transcript holds the
-/// token it came with.
+/// `POST /threads/:id/claim/run-record` — keep a transcript of a claim the
+/// caller holds or held. Refused with nothing stored when the workspace has
+/// run records off, the claim was never the caller's, or the transcript holds
+/// the token it came with or a credential the egress guard knows.
 pub async fn keep_run_record(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -78,6 +78,15 @@ pub async fn keep_run_record(
     maidan_auth::ensure_thread_access(state.store.as_ref(), &auth, thread_id).await?;
     let token = crate::auth::bearer_from_headers(&headers);
     check_transcript(&body.transcript, token).map_err(ApiError::BadRequest)?;
+    // The runner's job, checked here too: what is kept is read by people. The
+    // lines are JSON, where a key that starts a line follows the `n` of a `\n`.
+    let unescaped = body.transcript.replace("\\n", "\n");
+    if let Some(kind) = crate::egress_guard::credential_kind(&unescaped) {
+        return Err(ApiError::BadRequest(format!(
+            "transcript holds {}; remove secrets before sending it",
+            kind.describe()
+        )));
+    }
     // Read before the bytes are written, and again with the row.
     let workspace_id = auth.workspace_id();
     if !state

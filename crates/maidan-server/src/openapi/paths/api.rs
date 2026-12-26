@@ -3280,7 +3280,7 @@ pub fn get_workspace_run_records() {}
     ))]
 pub fn set_workspace_run_records() {}
 
-/// Keep a transcript of the claim the caller holds
+/// Keep a transcript of a claim the caller holds or held
 #[utoipa::path(post, path = "/threads/{id}/claim/run-record", tag = "threads",
     params(("id" = Uuid, Path, description = "Thread id")),
     request_body = KeepRunRecord,

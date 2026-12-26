@@ -3871,15 +3871,7 @@ macro_rules! store_delegations {
                 lease_id: ClaimLeaseId,
                 transcript: NewArtifact,
             ) -> Result<maidan_types::RunRecord, StoreError> {
-                run_records::keep(
-                    self.pool(),
-                    &self.claim_grace,
-                    thread_id,
-                    member_id,
-                    lease_id,
-                    transcript,
-                )
-                .await
+                run_records::keep(self.pool(), thread_id, member_id, lease_id, transcript).await
             }
 
             async fn list_thread_runs(

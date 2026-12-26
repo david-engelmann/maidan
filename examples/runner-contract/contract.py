@@ -79,7 +79,10 @@ class Api:
         except urllib.error.HTTPError as err:
             with err:
                 raise RuntimeError(f"{method} {path}: {err.code} {err.read().decode()[:300]}") from None
-        return json.loads(text) if text else None
+        try:
+            return json.loads(text) if text else None
+        except ValueError:
+            return text.decode()  # an artifact is not JSON
 
 
 class Models:
@@ -108,7 +111,7 @@ class Models:
                 if what == "models":
                     self.answer(200, {"data": [{"id": MODEL, "pricing": {"prompt": "0", "completion": "0"}}]})
                 else:
-                    self.answer(200, script.steps(task["scenario"], task["first"]))
+                    self.answer(200, script.steps(task["scenario"], task["first"], task["planted"]))
 
             def do_POST(self) -> None:  # noqa: N802
                 _, key, what = self.path.split("/", 2)
@@ -119,7 +122,7 @@ class Models:
                     return self.answer(200, {})
                 said = [m for m in body["messages"] if m["role"] == "assistant"]
                 task["told"] = json.dumps([m for m in body["messages"] if m["role"] != "assistant"])
-                plan = script.steps(task["scenario"], task["first"])
+                plan = script.steps(task["scenario"], task["first"], task["planted"])
                 step = plan[min(len(said), len(plan) - 1)]
                 if step == "quota":
                     return self.answer(429, {"error": {"message": script.QUOTA_SAID, "code": "insufficient_quota"}})
@@ -151,6 +154,43 @@ def alive(pids: set[int]) -> set[int]:
     return {int(pid) for pid, stat in (row.split(None, 1) for row in rows) if int(pid) in pids and "Z" not in stat}
 
 
+class Wire:
+    """Everything a runner sends the server, on its way there."""
+
+    def __init__(self, server: str) -> None:
+        self.sent: list[tuple[str, bytes]] = []
+        wire = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_: object) -> None:
+                pass
+
+            def forward(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                wire.sent.append((self.path, body))
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "accept-encoding")}
+                request = urllib.request.Request(server + self.path, method=self.command, data=body or None, headers=headers)
+                try:
+                    answer = urllib.request.urlopen(request, timeout=RUN_SECS)
+                except urllib.error.HTTPError as refused:
+                    answer = refused
+                with answer:
+                    data = answer.read()
+                    self.send_response(answer.status)
+                    for name, value in answer.headers.items():
+                        if name.lower() not in ("content-length", "transfer-encoding", "connection"):
+                            self.send_header(name, value)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = forward  # noqa: N815
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
 class Case:
     """One runner on one task."""
 
@@ -163,15 +203,20 @@ class Case:
         self.dir.mkdir(parents=True)
         self.member, token = world.agent(key)
         self.api = world.api
-        self.task = {"scenario": scenario, "first": True, "told": ""}
+        self.wire = Wire(world.url)
+        # A secret in the runner's environment under a name that says so, one
+        # that only its shape gives away, and the runner's own token.
+        self.planted = {"the runner's token": token, "a key in its environment": f"planted {secrets.token_urlsafe(12)}",
+                        "a token its agent found": "ghp_" + secrets.token_hex(18)}
+        self.task = {"scenario": scenario, "first": True, "told": "", "planted": self.planted["a token its agent found"]}
         world.models.tasks[key] = self.task
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith(("MAIDAN_", "RUNNER_"))},
-            "MAIDAN_URL": world.url, "MAIDAN_TOKEN": token, "MAIDAN_WORKSPACE": world.workspace,
+            "MAIDAN_URL": self.wire.url, "MAIDAN_TOKEN": token, "MAIDAN_WORKSPACE": world.workspace,
             "RUNNER_REPO": self.repo, "RUNNER_CHECKOUT": str(self.checkout()),
             "RUNNER_LEASE_SECS": str(LEASE_SECS), "RUNNER_STATE_DIR": str(self.dir / "state"),
             "RUNNER_MODEL": MODEL, "RUNNER_MODEL_URL": f"{world.models.url}/{key}",
-            "RUNNER_AGENT": str(world.agent_command),
+            "RUNNER_AGENT": str(world.agent_command), "CONTRACT_API_KEY": self.planted["a key in its environment"],
         }
         (self.dir / "state").mkdir()
         self.thread = self.api("POST", f"/channels/{world.channel}/threads",
@@ -291,6 +336,8 @@ class Case:
         self.check(self.reports() >= 1, "usage: what the run used was reported under its claim")
         self.check(len(self.events("thread_result_set")) == 1 and self.result(),
                    "deliver: the result was set, once")
+        self.check(not [path for path, _ in self.wire.sent if path.endswith("/run-record") or "/artifacts" in path],
+                   "record: no transcript is sent to a workspace that did not ask for one")
         thread = self.let_go()
         self.check(thread["state"] == "in_review", "review: the task was handed over for review")
 
@@ -378,6 +425,19 @@ class Case:
         self.check(declined, "quota: the release says there was no capacity, so it is not a failed attempt")
         self.run()
         self.check(len(self.leases) == 1, "quota: and nothing more is claimed while the quota is out")
+
+    def record(self) -> None:
+        self.first_run()
+        self.let_go()
+        runs = self.api("GET", f"/threads/{self.thread}/runs")
+        kept = runs[0].get("record")
+        if not kept:
+            raise Broken("record: the workspace asked for a transcript of the run, and has none")
+        transcript = self.api("GET", f"/artifacts/{kept['sha256']}")
+        self.check(script.KEPT in str(transcript), "record: what the agent printed was kept with its claim")
+        for what, secret in self.planted.items():
+            leaked = [path for path, body in self.wire.sent if secret.encode() in body]
+            self.check(not leaked, f"record: {what} was printed, and never sent" + (f" (sent to {leaked[0]})" if leaked else ""))
 
     def go(self) -> Case:
         try:
@@ -470,10 +530,16 @@ def main() -> int:
         tmp.mkdir(parents=True, exist_ok=True)
         world = World(bin_dir.resolve(), tmp.resolve())
         try:
-            cases = [Case(world, name, command, scenario) for name, command in runners.items()
-                     for scenario in args.scenario or script.STEPS]
-            with ThreadPoolExecutor(len(cases)) as pool:
-                cases = list(pool.map(Case.go, cases))
+            chosen = args.scenario or script.STEPS
+            cases = []
+            # Only the last ones find a workspace that keeps run records.
+            for recorded in (False, True):
+                if recorded:
+                    world.api("PUT", f"/workspaces/{world.workspace}/run-records", {"enabled": True})
+                now = [Case(world, name, command, scenario) for name, command in runners.items()
+                       for scenario in chosen if (scenario == "record") == recorded]
+                with ThreadPoolExecutor(len(now) or 1) as pool:
+                    cases += pool.map(Case.go, now)
         finally:
             world.close()
         failed = 0

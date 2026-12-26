@@ -63,6 +63,9 @@ from pathlib import Path
 from limits import Limit, spent_limit
 from workcopy import Copy, CopyError, Left, WorkCopies
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "run-record"))
+import run_record  # noqa: E402
+
 ENGINE = "session"
 # `Maidan.call`'s status when the server could not be reached at all.
 UNREACHABLE = 0
@@ -900,6 +903,7 @@ class Watch:
         self.stall_secs = stall_secs
         self.stalled = False
         self.lost = threading.Event()  # the claim is gone: stop the harness
+        self.printed = run_record.Transcript()
         self.read, self.write = os.pipe()
         self.tail = bytearray()
         self.lock = threading.Lock()
@@ -920,6 +924,7 @@ class Watch:
                     self.since, self.cpu_then = time.monotonic(), None
                     self.tail += chunk
                     del self.tail[:-TAIL_BYTES]
+                    self.printed.feed(chunk)
                 try:
                     sys.stderr.write(chunk.decode(errors="replace"))
                     sys.stderr.flush()
@@ -947,6 +952,13 @@ class Watch:
         self.reader.join(5)
         with self.lock:
             return self.tail.decode(errors="replace")
+
+    def transcript(self, secrets: set[str]) -> str:
+        """What the harness printed, without `secrets` or anything that looks
+        like one, once it is dead."""
+        self.reader.join(5)
+        with self.lock:
+            return self.printed.text(secrets)
 
 
 class Tree:
@@ -1365,7 +1377,9 @@ class Runner:
         finally:
             try:
                 if ran:
+                    record = self.keep_record(repo, copy, lease_id, watch)
                     said, decline = self.after(repo, copy, lease_id, outcome, limit, time.monotonic() - started)
+                    said |= {"record": record} if record else {}
                 else:
                     self.copies.discard(copy)
             finally:
@@ -1374,6 +1388,25 @@ class Runner:
                     renewer.join(2)
                 released = self.release(thread_id, lease_id, decline)
         return {"outcome": outcome, "thread": thread_id, "exit": code, "release": released, **said}
+
+    def keep_record(self, repo: Repo, copy: Copy, lease_id: str, watch: Watch) -> str | None:
+        """Send what the harness printed, without its secrets, when the
+        workspace keeps run records. What became of it, for the run log. A run
+        never fails for want of its record."""
+        try:
+            status, asked = self.api.call("GET", f"/workspaces/{self.cfg.workspace_id}/run-records")
+            if status != 200 or not isinstance(asked, dict) or asked.get("enabled") is not True:
+                return None
+            secrets = run_record.secret_values({**os.environ, **self.harness_env()}, [copy.work, repo.checkout])
+            transcript = watch.transcript(secrets)
+            if not transcript.strip():
+                return None
+            status, kept, _ = self.write(f"/threads/{copy.thread}/claim/run-record",
+                                         {"claim_lease_id": lease_id, "transcript": transcript},
+                                         self.cfg.claim_attempts, self.cfg.claim_backoff_secs)
+            return kept["sha256"] if status == 201 else f"not kept: {status}"
+        except Exception as e:  # noqa: BLE001
+            return f"not kept: {type(e).__name__}"
 
     def after(self, repo: Repo, copy: Copy, lease_id: str, outcome: str, limit: Limit | None,
               secs: float) -> tuple[dict[str, object], dict[str, str]]:

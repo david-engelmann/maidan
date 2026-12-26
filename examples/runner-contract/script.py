@@ -23,11 +23,17 @@ STEPS = {
     "restart": ["write", "work 60", "finish"],
     "lost-lease": ["write", "work 60", "finish"],
     "quota": ["write", "work 1", "quota"],
+    "record": ["write", "leak", "finish"],
 }
+# An agent prints things worth keeping beside things that must not be kept.
+KEPT = "the banner is drawn in green"
 
 
-def steps(scenario: str, first: bool) -> list[str]:
-    return STEPS[scenario] if first else ["write", "finish"]
+def steps(scenario: str, first: bool, planted: str) -> list[str]:
+    """A task's steps. `planted` is a secret nobody told the runner about,
+    which only its shape gives away."""
+    return [f"leak {planted}" if step == "leak" else step
+            for step in (STEPS[scenario] if first else ["write", "finish"])]
 
 
 def chat_message(step: str, tools: set[str]) -> dict:
@@ -40,6 +46,8 @@ def chat_message(step: str, tools: set[str]) -> dict:
         return call("write_file", path=FILE, content="done by the scripted model\n")
     if step.startswith("work"):
         return call("run", command=f"sleep {step.split()[1]}")
+    if step.startswith("leak"):
+        return call("run", command=f"env; echo {step.split()[1]}; echo {KEPT}")
     if step == "ask" and "ask_person" in tools:
         return call("ask_person", question=QUESTION, why_now=WHY_NOW, options=OPTIONS)
     if step == "ask":

@@ -57,6 +57,9 @@ def main() -> int:
             Path(script.FILE).write_text("done by the scripted agent\n")
         elif step.startswith("work"):
             time.sleep(float(step.split()[1]))
+        elif step.startswith("leak"):
+            print("\n".join(f"{name}={value}" for name, value in os.environ.items()))
+            print(step.split()[1], script.KEPT, sep="\n", flush=True)
         elif step == "quota":
             report(api, thread, lease)
             print(script.QUOTA_SAID, file=sys.stderr)
