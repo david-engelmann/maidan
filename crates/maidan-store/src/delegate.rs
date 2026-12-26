@@ -2886,6 +2886,39 @@ macro_rules! store_delegations {
             ) -> Result<Vec<LandGateVerdict>, StoreError> {
                 land_gate::history(self.read_pool(), thread_id).await
             }
+
+            async fn record_land_gate_advice(
+                &self,
+                new: NewLandGateAdvice,
+            ) -> Result<i64, StoreError> {
+                land_gate_advice::record(self.pool(), &new).await
+            }
+
+            async fn list_land_gate_advice(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
+                land_gate_advice::for_thread(self.read_pool(), thread_id).await
+            }
+
+            async fn page_land_gate_advice(
+                &self,
+                workspace_id: WorkspaceId,
+                readable_by: MemberId,
+                after: i64,
+                limit: i64,
+            ) -> Result<Vec<LandGateAdviceRecord>, StoreError> {
+                // The primary: the page reads who may open each thread, and a
+                // member removed from a channel stops seeing it at once.
+                land_gate_advice::for_workspace(
+                    self.pool(),
+                    workspace_id,
+                    readable_by,
+                    after,
+                    limit,
+                )
+                .await
+            }
         }
     };
     ($store:ty, MemoryBlockStore) => {
@@ -3661,6 +3694,13 @@ macro_rules! store_delegations {
                 pull_ci::list_for_thread(self.read_pool(), thread_id).await
             }
 
+            async fn list_delivered_ci(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<maidan_types::CiEvidence>, StoreError> {
+                pull_ci::delivered(self.read_pool(), thread_id).await
+            }
+
             async fn list_slots(
                 &self,
                 workspace_id: WorkspaceId,
@@ -3710,6 +3750,13 @@ macro_rules! store_delegations {
                 limit: i64,
             ) -> Result<Vec<StoredEvent>, StoreError> {
                 threads::reap_expired_claims(self.pool(), &self.claim_grace, now, limit).await
+            }
+
+            async fn open_failed_claim_gates(
+                &self,
+                limit: i64,
+            ) -> Result<Vec<StoredEvent>, StoreError> {
+                failed_claims::open_gates(self.pool(), limit).await
             }
 
             async fn report_unacknowledged_claims(
@@ -3774,6 +3821,39 @@ macro_rules! store_delegations {
                     lease_id,
                 )
                 .await
+            }
+
+            async fn write_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+                member_id: MemberId,
+                lease_id: ClaimLeaseId,
+                checkpoint: maidan_types::NewClaimCheckpoint,
+            ) -> Result<maidan_types::ClaimCheckpoint, StoreError> {
+                claim_checkpoints::write(
+                    self.pool(),
+                    &self.claim_grace,
+                    thread_id,
+                    member_id,
+                    lease_id,
+                    checkpoint,
+                )
+                .await
+            }
+
+            async fn get_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError> {
+                claim_checkpoints::get(self.read_pool(), thread_id).await
+            }
+
+            async fn take_untraced_claims(
+                &self,
+                ended_since: chrono::DateTime<chrono::Utc>,
+                limit: i64,
+            ) -> Result<Vec<maidan_types::EndedClaim>, StoreError> {
+                ended_claims::take_untraced(self.pool(), ended_since, limit).await
             }
 
             async fn release_claim(
@@ -3927,14 +4007,105 @@ macro_rules! store_delegations {
                 blocks::list_for_threads(self.read_pool(), thread_ids).await
             }
 
-            async fn declare_thread_status(
+            async fn declare_thread_status_with(
                 &self,
                 thread_id: ThreadId,
                 status: DeclaredStatus,
                 note: String,
                 declared_by: MemberId,
-            ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
-                status::declare(self.pool(), thread_id, status, note, declared_by).await
+                step: Option<maidan_types::QuestionStep>,
+            ) -> Result<(maidan_types::DeclaredThreadStatus, StoredEvent), StoreError> {
+                status::declare(self.pool(), thread_id, status, note, declared_by, step).await
+            }
+
+            async fn get_thread_question(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError> {
+                thread_questions::get(self.read_pool(), thread_id).await
+            }
+
+            async fn answer_thread_question(
+                &self,
+                thread_id: ThreadId,
+                id: maidan_types::QuestionId,
+                answer: maidan_types::NewQuestionAnswer,
+                answered_by: MemberId,
+                dm_conversation_id: Option<DmConversationId>,
+                via: Option<maidan_types::MessageProvenance>,
+            ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError> {
+                messages::refuse_past_stored_bytes(self.pool(), &self.usage_meters, thread_id)
+                    .await?;
+                thread_questions::answer(
+                    self.pool(),
+                    &self.keys,
+                    thread_id,
+                    id,
+                    answer,
+                    answered_by,
+                    dm_conversation_id,
+                    via,
+                )
+                .await
+            }
+
+            async fn request_slack_account(
+                &self,
+                workspace_id: WorkspaceId,
+                member_id: MemberId,
+                asked: maidan_types::SlackAccountRequest,
+            ) -> Result<maidan_types::SlackAccount, StoreError> {
+                slack_accounts::request(self.pool(), workspace_id, member_id, asked).await
+            }
+
+            async fn confirm_slack_account(
+                &self,
+                scope: maidan_types::InboundScope,
+                request_id: uuid::Uuid,
+                user: &maidan_types::SlackUser,
+            ) -> Result<Option<MemberId>, StoreError> {
+                slack_accounts::confirm(self.pool(), scope, request_id, user).await
+            }
+
+            async fn get_slack_account(
+                &self,
+                member_id: MemberId,
+            ) -> Result<Option<maidan_types::SlackAccount>, StoreError> {
+                slack_accounts::get(self.pool(), member_id).await
+            }
+
+            async fn remove_slack_account(&self, member_id: MemberId) -> Result<bool, StoreError> {
+                slack_accounts::remove(self.pool(), member_id).await
+            }
+
+            async fn slack_account_member(
+                &self,
+                workspace_id: WorkspaceId,
+                user: &maidan_types::SlackUser,
+            ) -> Result<Option<MemberId>, StoreError> {
+                slack_accounts::member(self.pool(), workspace_id, user).await
+            }
+
+            async fn answer_thread_question_by_message(
+                &self,
+                message: &Message,
+            ) -> Result<bool, StoreError> {
+                thread_questions::answer_by_message(self.pool(), message).await
+            }
+
+            async fn list_open_thread_questions(
+                &self,
+                workspace_id: WorkspaceId,
+            ) -> Result<
+                Vec<(
+                    ThreadId,
+                    Option<String>,
+                    Option<MemberId>,
+                    maidan_types::ThreadQuestion,
+                )>,
+                StoreError,
+            > {
+                thread_questions::list_open(self.read_pool(), workspace_id).await
             }
 
             async fn clear_thread_status(

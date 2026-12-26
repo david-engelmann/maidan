@@ -140,11 +140,17 @@ mod channel_occupancy_e2e;
 #[path = "../channel_queue_depth_e2e.rs"]
 mod channel_queue_depth_e2e;
 
+#[path = "../claim_checkpoint_e2e.rs"]
+mod claim_checkpoint_e2e;
+
 #[path = "../claim_footprints_e2e.rs"]
 mod claim_footprints_e2e;
 
 #[path = "../claim_reaper_e2e.rs"]
 mod claim_reaper_e2e;
+
+#[path = "../claim_spans_e2e.rs"]
+mod claim_spans_e2e;
 
 #[path = "../claude_plugin_manifest.rs"]
 mod claude_plugin_manifest;
@@ -295,6 +301,9 @@ mod explicit_delivery_states_e2e;
 
 #[path = "../explorer_e2e.rs"]
 mod explorer_e2e;
+
+#[path = "../failed_claims_gate_e2e.rs"]
+mod failed_claims_gate_e2e;
 
 #[path = "../federation_e2e.rs"]
 mod federation_e2e;
@@ -647,6 +656,9 @@ mod registration_owner_e2e;
 #[path = "../reindex_job_e2e.rs"]
 mod reindex_job_e2e;
 
+#[path = "../release_claim_decline_e2e.rs"]
+mod release_claim_decline_e2e;
+
 #[path = "../release_own_claims_e2e.rs"]
 mod release_own_claims_e2e;
 
@@ -773,6 +785,9 @@ mod signup_rate_limit_e2e;
 #[path = "../skills_rest_e2e.rs"]
 mod skills_rest_e2e;
 
+#[path = "../slack_answers_e2e.rs"]
+mod slack_answers_e2e;
+
 #[path = "../slack_egress_e2e.rs"]
 mod slack_egress_e2e;
 
@@ -850,6 +865,9 @@ mod thread_list_query_e2e;
 
 #[path = "../thread_lookup_e2e.rs"]
 mod thread_lookup_e2e;
+
+#[path = "../thread_question_e2e.rs"]
+mod thread_question_e2e;
 
 #[path = "../thread_ready_e2e.rs"]
 mod thread_ready_e2e;

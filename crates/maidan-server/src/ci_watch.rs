@@ -26,11 +26,13 @@
 //! opening GitHub, and later ticks over the same failing head reuse it.
 
 use maidan_types::{
-    CiStatus, MergeQueue, MergeQueueState, NewPullCi, WorkspaceId, FAILING_JOB_LIMIT,
+    CiStatus, CiUnproven, MergeQueue, MergeQueueState, NewPullCi, WorkspaceId, FAILING_JOB_LIMIT,
     LOG_TAIL_BYTES, READY_LABEL, REVIEW_THREAD_LINK_LIMIT,
 };
 
-use crate::github::{GithubCheck, GithubCheckState, GithubGate, GithubGit, GithubPullSnapshot};
+use crate::github::{
+    GithubCheck, GithubCheckState, GithubGate, GithubGit, GithubPullSnapshot, HeadWorkflows,
+};
 use crate::state::AppState;
 
 /// Where a head's checks stand.
@@ -131,6 +133,22 @@ pub fn summarize(checks: &[GithubCheck]) -> CiSummary {
         failing_jobs,
         finished,
         first_failing_job,
+    }
+}
+
+/// Why the checks passing would not show that the work passed. A commit status
+/// is anyone's to post, a skipped job looked at nothing, and a workflow the
+/// change edits says what the change made it say, so only a GitHub Actions job
+/// that succeeded under the base branch's own workflows is proof.
+pub fn unproven(checks: &[GithubCheck], workflows: HeadWorkflows) -> Option<CiUnproven> {
+    if workflows == HeadWorkflows::Differ {
+        Some(CiUnproven::WorkflowsDiffer)
+    } else if !checks.iter().any(|c| c.succeeded && c.job_id.is_some()) {
+        Some(CiUnproven::NoActionsJob)
+    } else if workflows == HeadWorkflows::Unread {
+        Some(CiUnproven::WorkflowsUnread)
+    } else {
+        None
     }
 }
 
@@ -268,6 +286,9 @@ pub async fn record_checks(
         head_sha: head,
         status: summary.status,
         failing_jobs: summary.failing_jobs,
+        unproven: (summary.status == CiStatus::Success)
+            .then(|| unproven(&ci, snapshot.workflows))
+            .flatten(),
         log_tail,
         finished: summary.finished,
         merge_state: read_gate.and_then(|read| read.merge_state.clone()),
@@ -306,6 +327,7 @@ fn unreadable_read(
         head_sha: snapshot.brief.head_sha.to_ascii_lowercase(),
         status: CiStatus::Unreadable,
         failing_jobs: Vec::new(),
+        unproven: None,
         log_tail: None,
         finished: false,
         merge_state: read_gate.and_then(|read| read.merge_state.clone()),
@@ -386,7 +408,35 @@ mod tests {
         GithubCheck {
             name: name.into(),
             state,
+            succeeded: state == GithubCheckState::Passed,
             job_id,
+        }
+    }
+
+    #[test]
+    fn a_success_is_proof_only_from_a_job_the_base_branch_wrote() {
+        let job = check("unit tests", GithubCheckState::Passed, Some(1));
+        let status = check("ci/legacy", GithubCheckState::Passed, None);
+        let skipped = GithubCheck {
+            succeeded: false,
+            ..job.clone()
+        };
+        let both = [status.clone(), job.clone()];
+        assert_eq!(unproven(&both, HeadWorkflows::Same), None);
+        assert_eq!(
+            unproven(&both, HeadWorkflows::Differ),
+            Some(CiUnproven::WorkflowsDiffer)
+        );
+        assert_eq!(
+            unproven(&both, HeadWorkflows::Unread),
+            Some(CiUnproven::WorkflowsUnread)
+        );
+        for nothing_ran in [vec![], vec![status], vec![skipped]] {
+            assert_eq!(
+                unproven(&nothing_ran, HeadWorkflows::Same),
+                Some(CiUnproven::NoActionsJob),
+                "{nothing_ran:?}"
+            );
         }
     }
 

@@ -8,6 +8,14 @@ import { resultDeliveryQuery, selectorRefusal, type EgressSurface, type EgressTa
 export type Notification = { id: string; kind: string; thread_id?: string | null; read_at?: string | null; created_at?: string };
 export type DeliveryMode = "immediate" | "digest" | string;
 export type NotificationPref = { kind: string; muted: boolean };
+export type SlackAccount = { slack_user_id: string; requested_at: string; confirmed_at?: string };
+
+/** What the preferences say about a Slack account, linked or waiting. */
+export function slackLine(account: SlackAccount | null): string {
+  if (!account) return "No Slack account linked.";
+  if (account.confirmed_at) return `Linked: ${account.slack_user_id}`;
+  return `Waiting for ${account.slack_user_id} to press the button in Slack.`;
+}
 export type Follow = { channel_id?: string; thread_id?: string };
 export type DeliveryStatus = "pending" | "quarantined" | "delivered";
 export type Delivery = {
@@ -464,6 +472,16 @@ export class ToolsApi {
   }
   async clearEmail(member: string): Promise<void> {
     await this.send("DELETE", `/members/${member}/email`);
+  }
+  /** The Slack account questions reach, or null when none was named. */
+  slackAccount(member: string): Promise<SlackAccount | null> {
+    return this.maybe<SlackAccount>(`/members/${member}/slack-account`);
+  }
+  async linkSlack(member: string, slackUserId: string): Promise<void> {
+    await this.send("PUT", `/members/${member}/slack-account`, { slack_user_id: slackUserId.trim() });
+  }
+  async unlinkSlack(member: string): Promise<void> {
+    await this.send("DELETE", `/members/${member}/slack-account`);
   }
   prefs(member: string): Promise<NotificationPref[]> {
     return this.get(`/members/${member}/notification-prefs`);

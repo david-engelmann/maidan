@@ -16,11 +16,12 @@ export type AllowEgressTarget = { selector: string; surface: EgressSurface; };
 export type AllowSecretEgressHost = { host: string; };
 export type AmendPlan = { add?: PlanChild[]; cancel?: string[]; lease_id: ClaimLeaseId; reason?: string | null; rewire?: PlanRewire[]; };
 export type AnswerApprovalGate = { action: string; content?: Record<string, unknown> | null; request_state: string; };
+export type AnswerQuestionRequest = { option?: number | null; question_id: QuestionId; text?: string | null; };
 export type ApiTokenId = string;
 export type ApiTokenSummary = { capabilities: string[]; created_at: string; expires_at?: string | null; id: ApiTokenId; label?: string | null; member_id: MemberId; revoked_at?: string | null; workspace_id: WorkspaceId; };
 export type ApprovalGate = { content?: Record<string, unknown> | null; created_at: string; decided_via?: null | GateDecisionVia; id: ApprovalGateId; kind?: ApprovalGateKind; prompt: string; requested_actor_id?: null | MemberId; requested_by: MemberId; resolved_actor_id?: null | MemberId; resolved_at?: string | null; resolved_by?: null | MemberId; risk?: ApprovalRisk; schema?: Record<string, unknown> | null; state: ApprovalGateState; thread_id?: null | ThreadId; workspace_id: WorkspaceId; };
 export type ApprovalGateId = string;
-export type ApprovalGateKind = "request" | "review_round_cap";
+export type ApprovalGateKind = "request" | "review_round_cap" | "failed_claims";
 export type ApprovalGateState = "pending" | "accepted" | "declined" | "cancelled";
 export type ApprovalGateView = { gate: ApprovalGate; model_request?: null | ModelRequestView; request_state: string; };
 export type ApprovalPolicy = { confirm_at: ApprovalRisk; confirm_link_ttl_seconds: number; is_default: boolean; workspace_id: WorkspaceId; };
@@ -52,8 +53,12 @@ export type ChannelId = string;
 export type ChannelMember = { channel_id: ChannelId; created_at: string; member_id: MemberId; role: ChannelMemberRole; };
 export type ChannelMemberRole = "member" | "admin";
 export type ChannelOccupancy = { blocked: number; claimed: number; open: number; queued: number; working: number; };
+export type CheckpointClaim = { branch?: string | null; claim_lease_id: string; done?: string | null; head_sha?: string | null; next_step?: string | null; remaining?: string | null; };
 export type ChildThreadSummary = { message_count: number; thread: Thread; };
+export type CiEvidence = { failing_jobs?: string[]; head_sha: string; pull_number: number; repo: string; status: CiStatus; unproven?: null | CiUnproven; };
 export type CiStatus = "pending" | "success" | "failure" | "unreadable";
+export type CiUnproven = "workflows_differ" | "no_actions_job" | "workflows_unread";
+export type ClaimCheckpoint = { branch?: string | null; current_claim: boolean; done?: string | null; head_sha?: string | null; next_step?: string | null; provenance: string; remaining?: string | null; written_at: string; written_by: MemberId; };
 export type ClaimedThread = Thread & { pin: StrongRef; };
 export type ClaimLeaseId = string;
 export type ClaimNextThread = { engine?: null | TaskEngine; kind?: null | TaskKind; lane?: null | TaskLane; lease_secs?: number | null; repo?: string | null; };
@@ -71,7 +76,7 @@ export type ConnectionSource = "workspace" | "instance";
 export type ConnectionSurface = "github" | "slack" | "linear";
 export type ContentBlock = { text: string; type: "text"; } | { code: string; language?: string | null; type: "code"; } | { id: string; input: unknown; name: string; type: "tool_use"; } | { content: string; is_error?: boolean; tool_use_id: string; type: "tool_result"; } | { mime_type?: string | null; title?: string | null; type: "resource_link"; uri: string; };
 export type ContextPrefix = { accepted_decisions?: AcceptedDecision[]; artifacts: Artifact[]; change_requests?: ThreadReview[]; channel_id: ChannelId; glossary?: GlossaryTerm[]; message_edits: MessageEditView[]; messages: Message[]; parent_grounding?: null | ParentGrounding; references: Reference[]; thread: ThreadBrief; thread_id: ThreadId; transitions: ThreadTransition[]; workspace_id: WorkspaceId; };
-export type ContextTail = { as_of?: number | null; assignee_id?: null | MemberId; assignment_expires_at?: string | null; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; elision?: null | PackElision; next_message_cursor?: string | null; notices?: ThreadNotice[]; prefix_bytes: number; prefix_sha256: string; state: ThreadState; updated_at: string; work_started_at?: string | null; };
+export type ContextTail = { as_of?: number | null; assignee_id?: null | MemberId; assignment_expires_at?: string | null; checkpoint?: null | ClaimCheckpoint; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; elision?: null | PackElision; next_message_cursor?: string | null; notices?: ThreadNotice[]; prefix_bytes: number; prefix_sha256: string; question?: null | ThreadQuestion; state: ThreadState; updated_at: string; work_started_at?: string | null; };
 export type CreateAgent = { display_name?: string | null; expires_at?: string | null; handle: string; label?: string | null; };
 export type CreateChannel = { name: string; private?: boolean; topic?: string | null; };
 export type CreatedAgentResponse = { member: Member; token: MintApiTokenResponse; };
@@ -101,6 +106,7 @@ export type Credits = { address?: string | null; balance: string; balance_micros
 export type CreditSource = "usdc_base" | "stripe" | "grant";
 export type DeadEgress = { attempts: number; id: EgressOutboxId; last_error?: string | null; selector: string; surface: string; thread_id: ThreadId; updated_at: string; workspace_id: WorkspaceId; };
 export type DeclaredStatus = "working" | "needs_input" | "needs_review" | "blocked" | "done";
+export type DeclineReason = "own_family" | "unworkable" | "no_capacity";
 export type DeferralReason = "overlap" | "repo_paused" | "slot_full";
 export type DeferredThread = { reasons: DeferralReason[]; thread_id: ThreadId; title?: string | null; };
 export type DelegateToken = { capabilities?: string[]; expires_at?: string | null; grant_id: string; label?: string | null; };
@@ -125,9 +131,9 @@ export type EscalationPolicy = "notify" | "park";
 export type EventKind = "workspace_created" | "member_joined" | "channel_created" | "thread_created" | "thread_state_changed" | "thread_assignment_changed" | "thread_ready" | "thread_result_set" | "thread_cancelled" | "thread_attributes_set" | "approval_requested" | "approval_resolved" | "thread_blocked" | "blocked_resolved" | "status_declared" | "claim_expired" | "claim_unacknowledged" | "claim_stalled" | "claim_failed" | "usage_reported" | "thread_landed" | "thread_notice" | "thread_handoff" | "result_delivery_failed" | "review_submitted" | "approval_dismissed" | "wait_timed_out" | "evidence_added" | "schedule_skipped" | "thread_spawn_denied" | "projector_misconfigured" | "member_frozen" | "member_unfrozen" | "member_display_name_changed" | "intake_proposed" | "intake_accepted" | "intake_rejected" | "usage_over_allowance" | "credits_deposited" | "message_posted" | "message_edited" | "message_tombstoned" | "mention_recorded" | "vote_cast" | "vote_retracted" | "reaction_added" | "reaction_removed" | "message_pinned" | "message_unpinned" | "reference_added" | "artifact_upserted" | "memory_block_updated";
 export type EventLink = { content_hash: string; id: number; lsn: number; prev_hash: string; };
 export type EventOrder = "asc" | "desc";
-export type EvidenceAttestation = { attested_by: MemberId; kind: EvidenceKind; sha256?: string | null; tier: AttestationTier; };
-export type EvidenceKind = "result" | "artifact" | "land_gate";
-export type EvidenceManifest = { artifacts: string[]; attestations?: EvidenceAttestation[]; result?: null | ResultEvidence; thread_id: ThreadId; };
+export type EvidenceAttestation = { attested_by?: null | MemberId; kind: EvidenceKind; sha256?: string | null; tier: AttestationTier; };
+export type EvidenceKind = "result" | "artifact" | "land_gate" | "ci";
+export type EvidenceManifest = { artifacts: string[]; attestations?: EvidenceAttestation[]; ci?: CiEvidence[]; result?: null | ResultEvidence; thread_id: ThreadId; };
 export type EvidenceRecord = { id: string; kind: EvidenceRecordKind; note?: string | null; recorded_at: string; recorded_by: MemberId; sha256?: string | null; source: string; thread_id: ThreadId; url?: string | null; };
 export type EvidenceRecordKind = "test_run" | "ci_run" | "diff" | "review_verdict" | "screenshot" | "note";
 export type EvidenceTimeline = { entries: EvidenceTimelineEntry[]; evidence_changed_since_review?: boolean | null; thread_id: ThreadId; thread_version: number; };
@@ -176,7 +182,10 @@ export type JudgmentAnswer = "yes" | "no" | "unsettled";
 export type KindCensus = { channel_id?: null | ChannelId; counts: KindCount[]; thread_id?: null | ThreadId; total: number; workspace_id: WorkspaceId; };
 export type KindCount = { count: number; kind: EventKind; };
 export type LandColor = "green" | "amber" | "red";
-export type LandGateAdvice = { cached: boolean; judgments: LandGateJudgment[]; key_source: AdvisorKeySource; land: LandColor; latency_ms: number; model: string; provider: string; reasons: string[]; thresholds: LandGateAdviceThresholds; usage: LandGateAdviceUsage; };
+export type LandGateAdvice = { cached: boolean; checks?: CiEvidence[]; id?: number | null; judgments: LandGateJudgment[]; key_source?: null | AdvisorKeySource; land: LandColor; latency_ms: number; model: string; provider: string; reasons: string[]; thresholds: LandGateAdviceThresholds; usage: LandGateAdviceUsage; };
+export type LandGateAdviceAnswer = { answer: string; concern: boolean; id: string; probability?: number | null; };
+export type LandGateAdviceOutcome = { ci?: null | CiStatus; land_gate?: null | LandGateStatus; land_gate_at?: string | null; merged_at?: string | null; reverted_at?: string | null; review?: null | ReviewDecision; reviewed_at?: string | null; };
+export type LandGateAdviceRecord = { answers: LandGateAdviceAnswer[]; asked_actor_id?: null | MemberId; asked_by?: null | MemberId; head_sha?: string | null; id: number; input_tokens: number; key_source: string; land: LandColor; latency_ms: number; model: string; outcome: LandGateAdviceOutcome; output_tokens: number; packet_sha256: string; provider: string; pull_number?: number | null; questions_sha256: string; reasons: string[]; recorded_at: string; repo?: string | null; thread_id: ThreadId; };
 export type LandGateAdviceRequest = { provider?: null | AdvisorProvider; refresh?: boolean; };
 export type LandGateAdviceThresholds = { no_max: number; yes_min: number; };
 export type LandGateAdviceUsage = { input_tokens: number; output_tokens: number; };
@@ -192,6 +201,7 @@ export type LegalHoldId = string;
 export type LiftedSuspension = { lifted: boolean; };
 export type LinearClaimComments = { enabled: boolean; };
 export type LinkGithubIssue = { issue_number: number; repo: string; thread_id: string; };
+export type LinkSlackAccount = { slack_user_id: string; };
 export type LinkSlackChannel = { slack_channel_id: string; thread_id: string; };
 export type LivenessOk = { status: string; };
 export type LogSnapshot = { $type: string; as_of_lsn: number; floor?: null | EventLink; floor_lsn: number; from_genesis: boolean; graph?: Record<string, unknown>; graph_hash: string; head?: null | EventLink; workspace_id: WorkspaceId; };
@@ -263,6 +273,7 @@ export type OpenGroupDmBody = { member_ids: string[]; title?: string | null; };
 export type OperatorEraseWorkspace = { confirm_workspace_id: string; reason: string; };
 export type OperatorStatus = { checks: StatusCheck[]; phase: string; queues: QueueStatus; replica?: null | ReplicaStatus; search: SearchProgress; version: string; };
 export type OrphanToolResult = { author_id: MemberId; content: string; is_error: boolean; message_id: MessageId; posted_at: string; tool_use_id: string; };
+export type OutgoingDraft = { text: string; to: string; };
 export type PackElision = { elided_message_count: number; elided_token_estimate: number; first_elided_id: MessageId; last_elided_id: MessageId; summary: string; };
 export type ParentGrounding = { latest_result?: Record<string, unknown>; opening_message?: null | Message; state: ThreadState; thread_id: ThreadId; title?: string | null; };
 export type PauseRepo = { reason?: string | null; repo: string; };
@@ -287,10 +298,14 @@ export type ProtectedResourceMetadata = { authorization_servers: string[]; beare
 export type ProviderRollup = SliceNumbers & { provider?: string | null; };
 export type ProvisionedWorkspace = { member: Member; token: MintApiTokenResponse; workspace: Workspace; };
 export type ProvisionWorkspace = { admin_handle?: string; name?: string; };
-export type PullCi = { failing_jobs?: string[]; gate_reasons?: string[]; head_sha: string; log_tail?: string | null; merge_queue?: null | MergeQueue; merge_state?: string | null; missing_checks?: string[]; pull_number: number; repo: string; status: CiStatus; unresolved_thread_links?: ReviewThreadLink[]; unresolved_threads?: number; updated_at: string; };
+export type PullCi = { failing_jobs?: string[]; gate_reasons?: string[]; head_sha: string; log_tail?: string | null; merge_queue?: null | MergeQueue; merge_state?: string | null; missing_checks?: string[]; pull_number: number; repo: string; status: CiStatus; unproven?: null | CiUnproven; unresolved_thread_links?: ReviewThreadLink[]; unresolved_threads?: number; updated_at: string; };
 export type PushKeys = { auth: string; p256dh: string; };
 export type PushSubscription = { auth: string; created_at: string; endpoint: string; id: PushSubscriptionId; member_id: MemberId; p256dh: string; };
 export type PushSubscriptionId = string;
+export type QuestionAnswer = { answered_at: string; answered_by?: null | MemberId; label?: string | null; message_id?: null | MessageId; option?: number | null; received_at?: string | null; };
+export type QuestionAsk = { draft?: null | OutgoingDraft; links?: string[]; options: QuestionOption[]; why_now: string; };
+export type QuestionId = string;
+export type QuestionOption = { detail?: string | null; label: string; };
 export type QueueClaimer = "me";
 export type QueueDepth = { assigned: number; blocked: number; open: number; ready: number; unclaimable: number; };
 export type QueueStatus = { indexer_capacity: number; indexer_depth: number; indexer_failed_total: number; outbox_pending?: number | null; outbox_quarantined?: number | null; ws_connections: number; ws_connections_max: number; };
@@ -312,7 +327,7 @@ export type RegisterPushSubscription = { endpoint: string; keys: PushKeys; };
 export type ReindexJob = { embedding_model: string; error?: string | null; failed?: number | null; finished_at?: string | null; job_id: string; processed?: number | null; started_at: string; status: ReindexJobStatus; workspace_id?: string | null; };
 export type ReindexJobStatus = "running" | "completed" | "failed";
 export type RelationKind = string;
-export type ReleaseClaim = { claim_lease_id: string; };
+export type ReleaseClaim = { claim_lease_id: string; decline?: null | DeclineReason; until?: string | null; };
 export type ReleasedClaims = { released: ThreadId[]; };
 export type ReleaseOwnClaims = { note?: string | null; };
 export type RemoveReaction = { emoji: string; };
@@ -331,7 +346,7 @@ export type RetentionPolicy = { effective: RetentionDays; instance: RetentionDay
 export type RetractVote = { kind: VoteKind; };
 export type ReviewChildren = "spawn" | "off";
 export type ReviewDecision = "approve" | "request_changes";
-export type ReviewPacket = { created_at: string; evidence_root: string; id: string; manifest: EvidenceManifest; requested_by: MemberId; self_reported_only: boolean; thread_id: ThreadId; thread_version: number; };
+export type ReviewPacket = { after_checks?: boolean; created_at: string; evidence_root: string; id: string; manifest: EvidenceManifest; requested_by: MemberId; self_reported_only: boolean; thread_id: ThreadId; thread_version: number; };
 export type ReviewState = "approved" | "changes_requested" | "commented";
 export type ReviewStatus = { approvals: number; approvals_met: boolean; max_rounds: number; required_count: number; send_backs: number; };
 export type ReviewThreadLink = { author?: string | null; url: string; };
@@ -389,6 +404,7 @@ export type ShareTicket = { channel_id: ChannelId; created_at: string; created_b
 export type ShareTicketId = string;
 export type ShareTicketResponse = { artifact_shas: string[]; ticket: ShareTicket; };
 export type SizeRollup = SliceNumbers & { size?: null | TaskSize; };
+export type SlackAccount = { confirmed_at?: string | null; requested_at: string; slack_user_id: string; };
 export type SlackChannelLink = { channel_id: ChannelId; created_at: string; disabled_at?: string | null; member_id: MemberId; slack_channel_id: string; thread_id: ThreadId; workspace_id: WorkspaceId; };
 export type SlashCommandId = string;
 export type SlashCommandResponse = { created_at: string; description?: string | null; enabled: boolean; handler_kind: SlashHandlerKind; handler_target: string; id: SlashCommandId; name: string; revoked_at?: string | null; workspace_id: WorkspaceId; };
@@ -419,7 +435,7 @@ export type TaskSchedule = { active: boolean; channel_id: ChannelId; created_at:
 export type TaskScheduleId = string;
 export type TaskSize = "S" | "M" | "L";
 export type TaskTier = "A" | "B";
-export type Thread = { assignee_id?: null | MemberId; assignment_expires_at?: string | null; attributes?: null | TaskAttributes; block?: null | ThreadBlock; channel_id: ChannelId; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; closed_without_review?: boolean; created_at: string; created_by?: null | MemberId; description?: string | null; human_wait?: null | HumanWait; id: ThreadId; last_progress_at?: string | null; notices?: ThreadNotice[]; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; plan_state?: null | PlanState; stalled?: boolean; state: ThreadState; status?: null | ThreadStatusDeclaration; title?: string | null; tombstoned_at?: string | null; updated_at: string; withheld?: null | ThreadWithheld; work_started_at?: string | null; };
+export type Thread = { assignee_id?: null | MemberId; assignment_expires_at?: string | null; attributes?: null | TaskAttributes; block?: null | ThreadBlock; channel_id: ChannelId; checkpoint?: null | ClaimCheckpoint; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; closed_without_review?: boolean; created_at: string; created_by?: null | MemberId; description?: string | null; human_wait?: null | HumanWait; id: ThreadId; last_progress_at?: string | null; notices?: ThreadNotice[]; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; plan_state?: null | PlanState; question?: null | ThreadQuestion; stalled?: boolean; state: ThreadState; status?: null | ThreadStatusDeclaration; title?: string | null; tombstoned_at?: string | null; updated_at: string; withheld?: null | ThreadWithheld; work_started_at?: string | null; };
 export type ThreadArtifact = { linked_at: string; linked_by: MemberId; sha256: string; thread_id: ThreadId; };
 export type ThreadBlock = { note?: string | null; reason: BlockedReason; set_at: string; set_by: MemberId; thread_id: ThreadId; };
 export type ThreadBrief = { attributes?: null | TaskAttributes; created_at: string; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; required_skills?: string[]; title?: string | null; };
@@ -436,6 +452,7 @@ export type ThreadLineage = { parent_run_id: string; set_at: string; thread_id: 
 export type ThreadNotice = { base_behind?: number | null; base_branch?: string | null; created_at: string; deploy_url?: string | null; environment?: string | null; failing_jobs?: string[]; head_sha?: string | null; kind: ThreadNoticeKind; paths?: string[]; pull_number: number; reasons?: string[]; repo: string; review_state?: null | ReviewState; reviewer?: string | null; status?: null | CiStatus; };
 export type ThreadNoticeKind = "rebase_needed" | "stale_base" | "pr_opened" | "ci_failed" | "checks_done" | "gate_blocked" | "gate_clear" | "merge_queued" | "merge_dequeued" | "review_submitted" | "deployed";
 export type ThreadPriority = { priority: number; set_at: string; set_by: MemberId; thread_id: ThreadId; };
+export type ThreadQuestion = QuestionAsk & { answer?: null | QuestionAnswer; asked_at: string; asked_by: MemberId; id: QuestionId; question: string; thread_id: ThreadId; };
 export type ThreadRequiredSkill = { created_at: string; skill: string; thread_id: ThreadId; };
 export type ThreadResult = { produced_at: string; produced_by: MemberId; result: Record<string, unknown>; thread_id: ThreadId; };
 export type ThreadResultView = { deliveries: ResultDelivery[]; delivery_state: string; produced_at: string; produced_by: MemberId; result: Record<string, unknown>; thread_id: ThreadId; };
@@ -479,7 +496,7 @@ export type VerifyExportResult = { content_sha256: string; ok: boolean; public_k
 export type Vote = { confidence?: number | null; created_at: string; kind: VoteKind; member_id: MemberId; message_id: MessageId; };
 export type VoteKind = "approve" | "request_changes" | "ack";
 export type WaitingInbox = { items: WaitingItem[]; overdue: number; sla_secs: number; total: number; };
-export type WaitingItem = { age_secs: number; detail?: string | null; gate_id?: null | ApprovalGateId; kind: WaitingKind; message_id?: null | MessageId; overdue: boolean; since: string; summary: string; thread_id?: null | ThreadId; };
+export type WaitingItem = { age_secs: number; detail?: string | null; gate_id?: null | ApprovalGateId; kind: WaitingKind; message_id?: null | MessageId; overdue: boolean; question?: null | ThreadQuestion; since: string; summary: string; thread_id?: null | ThreadId; };
 export type WaitingKind = "assigned_thread" | "open_gate" | "mention" | "review_request" | "blocked" | "unassigned_review" | "question";
 export type WaitlistEntryId = string;
 export type WaitlistEntryView = { consented_at: string; created_at: string; email: string; id: WaitlistEntryId; invite_expires_at?: string | null; status: string; use_case: string; workspace_id?: null | WorkspaceId; };
@@ -522,6 +539,7 @@ export type ApiRoute =
   | "DELETE /members/{id}/member-follows/{followed_id}"
   | "DELETE /members/{id}/push-subscriptions/{sub_id}"
   | "DELETE /members/{id}/skills/{skill}"
+  | "DELETE /members/{id}/slack-account"
   | "DELETE /members/{id}/thread-follows/{tid}"
   | "DELETE /messages/{id}"
   | "DELETE /messages/{id}/purge"
@@ -625,6 +643,7 @@ export type ApiRoute =
   | "GET /members/{id}/occupancy"
   | "GET /members/{id}/push-subscriptions"
   | "GET /members/{id}/skills"
+  | "GET /members/{id}/slack-account"
   | "GET /members/{id}/thread-follows"
   | "GET /members/{id}/usage-rollup"
   | "GET /members/{id}/waiting"
@@ -668,6 +687,7 @@ export type ApiRoute =
   | "GET /threads/{id}/fingerprint"
   | "GET /threads/{id}/footprint"
   | "GET /threads/{id}/land-gate"
+  | "GET /threads/{id}/land-gate/advice"
   | "GET /threads/{id}/land-gate/history"
   | "GET /threads/{id}/lineage"
   | "GET /threads/{id}/memory-blocks"
@@ -721,6 +741,7 @@ export type ApiRoute =
   | "GET /workspaces/{id}/export"
   | "GET /workspaces/{id}/handle"
   | "GET /workspaces/{id}/kind-census"
+  | "GET /workspaces/{id}/land-gate/advice"
   | "GET /workspaces/{id}/land-gate/advisor"
   | "GET /workspaces/{id}/legal-holds"
   | "GET /workspaces/{id}/legal-holds/preserved"
@@ -848,6 +869,7 @@ export type ApiRoute =
   | "POST /threads/{id}/assignee/claim"
   | "POST /threads/{id}/cancel"
   | "POST /threads/{id}/claim/acknowledge"
+  | "POST /threads/{id}/claim/checkpoint"
   | "POST /threads/{id}/claim/release"
   | "POST /threads/{id}/claim/renew"
   | "POST /threads/{id}/close-abandoned"
@@ -862,6 +884,7 @@ export type ApiRoute =
   | "POST /threads/{id}/plan"
   | "POST /threads/{id}/plan/amend"
   | "POST /threads/{id}/plan/release"
+  | "POST /threads/{id}/question/answer"
   | "POST /threads/{id}/required-skills"
   | "POST /threads/{id}/reviewers"
   | "POST /threads/{id}/reviews"
@@ -927,6 +950,7 @@ export type ApiRoute =
   | "PUT /members/{id}/delivery-mode"
   | "PUT /members/{id}/email"
   | "PUT /members/{id}/notification-prefs"
+  | "PUT /members/{id}/slack-account"
   | "PUT /operator/workspaces/{id}/suspension"
   | "PUT /task-schedules/{id}"
   | "PUT /threads/{id}/artifacts/{sha256}"

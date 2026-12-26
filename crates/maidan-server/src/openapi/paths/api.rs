@@ -1050,6 +1050,47 @@ pub fn set_member_delivery_mode() {}
     ))]
 pub fn get_member_delivery_mode() {}
 
+/// Ask to answer questions from a Slack account
+///
+/// Slack sends that account a button, and nothing is linked before it is
+/// pressed. Only a person links one, for themselves. `409` when the workspace
+/// has not connected Slack, when Slack refused the message, or within a minute
+/// of the last request.
+#[utoipa::path(put, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    request_body = LinkSlackAccount,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 202, body = SlackAccount),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    ))]
+pub fn link_slack_account() {}
+
+/// The Slack account a member answers questions from
+#[utoipa::path(get, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = SlackAccount),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn get_slack_account() {}
+
+/// Unlink it
+#[utoipa::path(delete, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 204),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn unlink_slack_account() {}
+
 /// Register a Web Push subscription
 #[utoipa::path(post, path = "/members/{id}/push-subscriptions", tag = "members",
     params(("id" = Uuid, Path, description = "Member id")),
@@ -2642,6 +2683,8 @@ pub fn clear_land_gate() {}
 pub fn require_land_gate() {}
 
 /// Ask a decision model for advice on a hand-off; never writes the gate
+///
+/// The answer is kept, and read again with `GET` on the same path.
 #[utoipa::path(post, path = "/threads/{id}/land-gate/advice", tag = "land_gate",
     params(("id" = Uuid, Path, description = "Thread id")),
     request_body = LandGateAdviceRequest,
@@ -2655,6 +2698,34 @@ pub fn require_land_gate() {}
         (status = 502, description = "The decision model's provider is unavailable", body = ProblemDetails, content_type = "application/problem+json"),
     ))]
 pub fn advise_land_gate() {}
+
+/// List every answer a decision model gave about a thread's hand-offs
+///
+/// Oldest first, each with what became of the hand-off: the review and
+/// land-gate verdicts after it, how the checks on its commit stood, and
+/// whether it merged and was reverted.
+#[utoipa::path(get, path = "/threads/{id}/land-gate/advice", tag = "land_gate",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = Vec<LandGateAdviceRecord>),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn list_land_gate_advice() {}
+
+/// List the answers decision models gave across a workspace
+///
+/// Oldest first, on the threads the caller may read. The last id of a page is
+/// the next page's `after`.
+#[utoipa::path(get, path = "/workspaces/{id}/land-gate/advice", tag = "land_gate",
+    params(("id" = Uuid, Path, description = "Workspace id"), crate::dto::LandGateAdviceQuery),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = Vec<LandGateAdviceRecord>),
+        (status = 403, response = Forbidden),
+    ))]
+pub fn list_workspace_land_gate_advice() {}
 
 /// Whether land-gate advice is on, and whose key this workspace would use
 #[utoipa::path(get, path = "/workspaces/{id}/land-gate/advisor", tag = "land_gate",

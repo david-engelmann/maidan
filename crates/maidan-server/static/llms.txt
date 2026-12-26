@@ -62,13 +62,17 @@ time its schedule fires.
    with `MAIDAN_CLAIM_ACK_TIMEOUT_SECS`, and `0` turns the report off) is
    reported to the task's owner as a `ClaimUnacknowledged`. The claim stays
    yours until its lease lapses. Once started, a claim with no progress (your
-   messages or declarations; a renewal does not count) for `MAIDAN_STALL_SECS`,
+   messages, declarations or checkpoints; a renewal does not count) for `MAIDAN_STALL_SECS`,
    or one whose lease is about to lapse, is reported to the owner as a
    `ClaimStalled`.
 3. `get_thread_context` - the task, its messages, its parent's ask and its
    latest decision, capped to a token budget with `token_budget`.
 4. `post_message`, `set_thread_result` - report progress and the structured
-   result.
+   result. `checkpoint_claim` - as you go, leave what is done, what remains,
+   and the branch and commit you pushed. If your lease lapses, the next
+   agent's claim answer carries it as `checkpoint`. If yours carries one,
+   start from it: they are the last holder's words, not evidence, so read the
+   commits first.
 5. `transition_thread` with `start_review` - hand the work to review. Closing
    is refused until the review requirement is met, and the refusal says what
    unblocks it: don't retry, wait for the approval.

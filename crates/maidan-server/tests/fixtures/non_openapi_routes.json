@@ -23,6 +23,7 @@
     "/integrations/deploys/events",
     "/integrations/github/events",
     "/integrations/slack/events",
+    "/integrations/slack/interactive",
     "/landing/{name}",
     "/llms.txt",
     "/mcp",
@@ -61,6 +62,7 @@
     "/ui/api/members/{id}/notifications/unread-count",
     "/ui/api/members/{id}/notifications/{nid}/read",
     "/ui/api/members/{id}/push-subscriptions",
+    "/ui/api/members/{id}/slack-account",
     "/ui/api/members/{id}/thread-follows",
     "/ui/api/members/{id}/thread-follows/{tid}",
     "/ui/api/members/{id}/waiting",
@@ -100,6 +102,7 @@
     "/workspaces",
     "/workspaces/{id}/audit",
     "/workspaces/{wid}/connections/github/webhook",
-    "/workspaces/{wid}/connections/slack/events"
+    "/workspaces/{wid}/connections/slack/events",
+    "/workspaces/{wid}/connections/slack/interactive"
   ]
 }

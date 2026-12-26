@@ -64,6 +64,7 @@ import {
   type TaskCatalogRead,
   type TaskCatalogView,
   NOTIFICATION_KINDS,
+  slackLine,
   deliveryState,
   scheduleCadence,
   type DeliveryStatus,
@@ -494,11 +495,13 @@ function Prefs({ api, me, ws }: { api: ToolsApi; me: string | null; ws: string |
   const key = me;
   const mode = useLoad(key, () => api.deliveryMode(me ?? ""));
   const email = useLoad(key, () => api.email(me ?? ""));
+  const slack = useLoad(key, () => api.slackAccount(me ?? ""));
   const prefs = useLoad(key, () => api.prefs(me ?? ""));
   const channelFollows = useLoad(key, () => api.follows(me ?? "", "channel"));
   const threadFollows = useLoad(key, () => api.follows(me ?? "", "thread"));
   const workspaceChannels = useLoad(ws, () => api.channels(ws ?? ""));
   const [emailDraft, setEmailDraft] = useState("");
+  const [slackDraft, setSlackDraft] = useState("");
   const [name, setName] = useState("");
   const [muteKind, setMuteKind] = useState<string>(NOTIFICATION_KINDS[0]);
   const [follow, setFollow] = useState({ channel: "", thread: "" });
@@ -535,6 +538,15 @@ function Prefs({ api, me, ws }: { api: ToolsApi; me: string | null; ws: string |
           <label className="field grow">New email<input type="email" value={emailDraft} onChange={(e) => setEmailDraft(e.target.value)} autoComplete="email" /></label>
           <button className="button steel" disabled={busy !== null || !emailDraft.trim()}>Save</button>
           {email.value ? <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void act("clear", async () => { await api.clearEmail(me); await email.reload(); }, "Email removed", "Could not remove the email")}>Remove</button> : null}
+        </form>
+      </Panel>
+      <Panel title="Answer from Slack">
+        <p className="muted small">When an agent asks you something, Slack sends you a message with a button for each answer. In Slack, open your profile, then More, then Copy member ID.</p>
+        <State loaded={slack}>{(v) => <p className="muted small">{slackLine(v)}</p>}</State>
+        <form className="row-form" onSubmit={(e: FormEvent) => { e.preventDefault(); void act("slack", async () => { await api.linkSlack(me, slackDraft); setSlackDraft(""); await slack.reload(); }, "Press the button in the message Slack just sent you", "Could not send the confirmation"); }}>
+          <label className="field grow">Slack member ID<input value={slackDraft} onChange={(e) => setSlackDraft(e.target.value)} placeholder="U012AB3CD" autoComplete="off" /></label>
+          <button className="button steel" disabled={busy !== null || !slackDraft.trim()}>Link</button>
+          {slack.value ? <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void act("unlink", async () => { await api.unlinkSlack(me); await slack.reload(); }, "Slack account unlinked", "Could not unlink it")}>Unlink</button> : null}
         </form>
       </Panel>
       <Panel title="Muted kinds">

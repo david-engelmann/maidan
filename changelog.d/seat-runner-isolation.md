@@ -1,0 +1,8 @@
+### A seat runner run works in its own copy, and stops when it stalls
+
+- **Added:** `examples/seat-runner` gives every claim a clone of the checkout at the newest `base`, so seats work one repository at once without touching each other's files or the checkout. `setup` commands ready it before the claim. Codex can now commit there: its sandbox keeps a checkout's `.git` read-only, so the runbook's commits failed.
+- **Added:** nothing a run leaves is thrown away. Commits and uncommitted files are saved in the checkout under `refs/maidan-seat/`, the next run of the same task on that machine is told of them, and a copy that git cannot save whole stays on disk.
+- **Added:** `caps.stall_secs` (default 1200) kills a harness that prints nothing and uses no CPU, instead of renewing its lease for the whole cap.
+- **Added:** a run that does not finish leaves a claim checkpoint before its release, unless the harness wrote one. `push_unfinished` also pushes the work and names the branch in it.
+- **Added:** a spent plan or quota, read in Codex's, Claude Code's, Gemini CLI's and ZCode's own words, releases the task with `decline: "no_capacity"` and the time it is back, and holds every seat of the runner until then. After three unfinished runs of one task on a machine, the release says `unworkable`.
+- **Changed:** the runner polls the queue with `claimable_by=me`, keeps its files in `~/.local/state/maidan-seat-runner` instead of the temp directory, and sends what the repository's commands and the harness print to stderr, so stdout is only the run log. A `checkout` that is not a git repository is refused at startup.

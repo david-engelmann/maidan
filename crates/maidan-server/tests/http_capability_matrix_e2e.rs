@@ -438,6 +438,9 @@ fn apply_route_defaults(
     if path.ends_with("/email") && method == "PUT" {
         return b.json(&json!({ "email": "user@example.com" }));
     }
+    if path.ends_with("/slack-account") && method == "PUT" {
+        return b.json(&json!({ "slack_user_id": "U012AB3CD" }));
+    }
     if path.ends_with("/delivery-mode") && method == "PUT" {
         return b.json(&json!({ "mode": "digest" }));
     }
@@ -648,6 +651,15 @@ fn apply_route_defaults(
         return b.json(&json!({
             "claim_lease_id": uuid::Uuid::nil()
         }));
+    }
+    if path == "/threads/{id}/claim/checkpoint" && method == "POST" {
+        return b.json(&json!({
+            "claim_lease_id": uuid::Uuid::nil(),
+            "next_step": "run the tests"
+        }));
+    }
+    if path == "/threads/{id}/question/answer" && method == "POST" {
+        return b.json(&json!({ "question_id": uuid::Uuid::nil(), "option": 0 }));
     }
     if path == "/threads/{id}/claim/release" && method == "POST" {
         return b.json(&json!({

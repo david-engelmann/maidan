@@ -38,8 +38,11 @@ Start here. It lists what is waiting on you, in three groups:
   (A) or **Send back** (R), with **Add a note** if you want. A gate card has
   **Approve** and **Decline**.
 - **Needs your action:** blocked tasks, with **Unblock**.
-- **An agent asked:** an agent's question. **Answer in the thread** opens the
-  task at the message box.
+- **An agent asked:** an agent's question: why it is asked now, a button for
+  each way to answer with the agent's own choice first, and anything it would
+  send out with who would get it. One click answers, or press **Answer in your
+  own words**. A question with no options has **Answer in the thread**, which
+  opens the task at the message box.
 
 When a task's approvals are in, **Close task** appears on its card. A
 confirmation link from a model's `approval_decide` also opens here, with

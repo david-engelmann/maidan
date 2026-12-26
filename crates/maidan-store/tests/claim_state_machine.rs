@@ -8,7 +8,9 @@
 //! holds the thread, must change nothing, and a renewal of an expired lease
 //! is refused as lost even before another member takes the thread. No hold
 //! here shows progress, so every release is an empty one, and `claim_next`
-//! holds that thread back from that member for longer than a run takes.
+//! holds that thread back from that member for longer than a run takes. For
+//! the same reason every release and every lapse counts toward the limit on
+//! failed claims, past which `claim_next` offers the thread to nobody.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +18,7 @@ use chrono::{Duration, Utc};
 use maidan_store::{prelude::*, run_sqlite_migrations, StoreError};
 use maidan_types::{
     ChannelId, ClaimLeaseId, MemberId, MemberKind, NewChannel, NewMember, NewThread, NewWorkspace,
-    ThreadId,
+    ThreadId, MAX_FAILED_CLAIMS,
 };
 use proptest::prelude::*;
 
@@ -82,13 +84,17 @@ struct Model {
     /// The (thread, member) pairs an empty release backed off. A lapse
     /// taken over by `claim_next` leaves them as they are.
     backed_off: HashSet<(usize, usize)>,
+    /// The claims of each thread that ended with nothing to show for them.
+    failed: HashMap<usize, i64>,
 }
 
 impl Model {
     fn claimable(&self, thread: usize) -> bool {
+        let failed = self.failed.get(&thread).copied().unwrap_or_default();
         match self.holders.get(&thread) {
-            None => true,
-            Some(h) => h.leased && h.expired,
+            None => failed < MAX_FAILED_CLAIMS,
+            // The lapsed claim is one more failure, not yet counted.
+            Some(h) => h.leased && h.expired && failed + 1 < MAX_FAILED_CLAIMS,
         }
     }
 
@@ -230,6 +236,7 @@ async fn run(ops: Vec<Op>) {
                         let token = t.claim_lease_id.expect("a claim carries a token");
                         if let Some(old) = model.holders.get(&i) {
                             model.stale.insert(i, old.lease);
+                            *model.failed.entry(i).or_default() += 1;
                         }
                         model.holders.insert(
                             i,
@@ -260,6 +267,7 @@ async fn run(ops: Vec<Op>) {
                     let old = model.holders.remove(&thread).unwrap();
                     model.stale.insert(thread, old.lease);
                     model.backed_off.insert((thread, member));
+                    *model.failed.entry(thread).or_default() += 1;
                 } else {
                     assert!(matches!(r, Err(StoreError::ClaimLost(_))), "{r:?}");
                 }

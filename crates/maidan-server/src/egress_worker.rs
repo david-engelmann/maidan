@@ -286,6 +286,9 @@ async fn deliver(
     if entry.kind == EgressKind::Withdraw {
         return deliver_withdraw(state, entry, target).await;
     }
+    if entry.kind == EgressKind::Question {
+        return deliver_question(state, entry, target).await;
+    }
     // A projector message or a notice is sent exactly as it was queued, so
     // the queued body is what is screened.
     let part = if entry.kind == EgressKind::Notice {
@@ -485,6 +488,59 @@ async fn deliver_result(
 /// its Linear issue, or a handoff line in its Slack thread. The allowlist is
 /// read again here, so a target unblessed after the notice was queued stops
 /// it, and a Linear issue must still be in the team it was queued for.
+async fn deliver_question(
+    state: &AppState,
+    entry: &EgressOutbox,
+    target: &EgressTarget,
+) -> Result<Sent, DeliveryFailure> {
+    let EgressTarget::Slack { channel_id, .. } = target else {
+        return Err(DeliveryFailure {
+            message: format!("{} takes no question", target.surface()),
+            misconfiguration: true,
+            retry_after: None,
+        });
+    };
+    let sender = slack_sender(state, entry.workspace_id).await?;
+    let message = match crate::slack_answers::outgoing(state, entry, channel_id).await {
+        Ok(Ok(message)) => message,
+        Ok(Err(why)) => return Ok(Sent::Refused(why)),
+        Err(err) => {
+            return Err(DeliveryFailure {
+                message: err.to_string(),
+                misconfiguration: false,
+                retry_after: None,
+            });
+        }
+    };
+    let written = message.blocks.to_string();
+    if let Some(reason) = crate::egress_guard::screen(
+        target.surface(),
+        entry.thread_id,
+        [("question", written.as_str())],
+    )
+    .await
+    {
+        return Ok(Sent::Refused(reason));
+    }
+    match sender
+        .post_blocks(channel_id, &message.text, &message.blocks)
+        .await
+    {
+        Ok(reference) => {
+            crate::metrics::record_slack_egress("sent");
+            Ok(Sent::Landed(reference))
+        }
+        Err(err) => {
+            crate::metrics::record_slack_egress("failed");
+            Err(DeliveryFailure {
+                message: err.to_string(),
+                misconfiguration: err.is_misconfiguration(),
+                retry_after: None,
+            })
+        }
+    }
+}
+
 async fn deliver_notice(
     state: &AppState,
     entry: &EgressOutbox,
