@@ -92,6 +92,10 @@ against a real server: one task delivered and sent back, a question to a person,
 a crash, a claim given to somebody else, and a spent quota
 ([Runner contract](../docs/Runner-Contract.md)).
 
+[`run-record/`](run-record/) keeps a transcript of a run, without its secrets,
+for whoever reads the task afterwards. The seat runner and the OpenRouter
+claimant use it; a script of yours can too.
+
 ## Claude Code and Cursor sessions
 
 [`claude-code/`](claude-code/) is a Claude Code skill and [`cursor/`](cursor/) a

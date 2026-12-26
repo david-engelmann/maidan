@@ -63,6 +63,10 @@ checkpoint, and release with `decline: "no_capacity"` and, when you know it,
 `until`. The task goes to somebody else, it does not count as a failed attempt,
 and you are offered nothing more until then.
 
+**Somebody asks why it went as it did.** Optional, and only where the workspace
+keeps [run records](Integration%20Reference.md#run-records): send a transcript
+of the run, without its secrets, before you release.
+
 **The claim is gone.** A renewal is refused with `403`, `404` or `409` when the
 task was reassigned, cancelled or taken over. Stop everything the run started,
 at once. The server refuses a result under an old lease, but it cannot stop a
@@ -114,6 +118,7 @@ show each kind of runner being wired up.
 | `restart` | The machine dies mid-task and the runner is started again | The task is finished once, under a new claim |
 | `lost-lease` | Somebody else is given the task mid-work | The run and everything it started stop within 20 seconds. Nothing is delivered |
 | `quota` | The model's quota runs out after some work | Usage reported, a checkpoint left, `no_capacity` on the release, and nothing more claimed |
+| `record` | The agent prints its token and a key it found, in a workspace that keeps transcripts | A transcript is kept with the claim, it says what the agent did, and neither secret was sent. A runner that sends no transcript passes too |
 
 `--scenario` runs one case, and `--keep DIR` keeps the logs and the server's
 database.

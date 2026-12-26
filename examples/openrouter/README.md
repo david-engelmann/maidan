@@ -42,7 +42,9 @@ What one run does:
 A run that cannot finish reports what it spent, saves the work as a commit at
 `refs/maidan-unfinished/<thread>` in the checkout, and leaves a checkpoint that
 says so. One whose key has no credit left, or whose provider stays busy,
-releases the task with `decline: "no_capacity"`. The script passes the
+releases the task with `decline: "no_capacity"`. Where the workspace keeps
+[run records](../run-record/), every run leaves its conversation with the
+model, without its secrets. The script passes the
 [runner contract](../../docs/Runner-Contract.md)'s test.
 
 ## Run it

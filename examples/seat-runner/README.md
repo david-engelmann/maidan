@@ -156,6 +156,10 @@ Read a copy that stayed through the checkout (`git --work-tree=<copy> diff
   run ended and how much it left. It names no path of this machine. If the
   harness wrote its own under this claim, that one stands. A run that left
   nothing leaves no checkpoint.
+- **It keeps a transcript, where the workspace asks for one.** What the
+  harness printed goes to the claim as a [run record](../run-record/), without
+  its secrets, before the release. The run's log line says `record` and its
+  digest. Workspaces ask for none unless an administrator turns it on.
 - **It pushes only if you ask.** `push_unfinished = "seat-unfinished/"` on a
   repo pushes what the run left, uncommitted files included, to a branch of
   that prefix on `origin`, and the checkpoint names the branch and commit, so

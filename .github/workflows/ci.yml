@@ -239,6 +239,9 @@ jobs:
         # (its harness command lines, where the seat token and a model key may
         # go, the per-run private files) merged without its own tests.
         run: python3 -m unittest discover -s examples/seat-runner/tests
+      - name: run records (what is removed before a transcript is sent)
+        # Standard library, a few seconds.
+        run: python3 -m unittest discover -s examples/run-record
       - name: coordinator wake script (fake MCP server)
         # Standard library, curl and jq, a few seconds: the script a
         # coordinator session sleeps on must wake for what needs it and only
@@ -1249,7 +1252,7 @@ jobs:
           # (the full two-language lease demo is verified locally via scripts/lease-demo.sh).
           bash -n scripts/lease-demo.sh
           node --check examples/lease_demo/claim.mjs
-          python3 -m py_compile examples/lease_demo/lease_demo.py examples/langchain_maidan.py examples/autogen_maidan.py examples/rest_maidan.py examples/claude-code/maidan-claimant/change_result.py examples/openrouter/claimant.py examples/seat-runner/*.py examples/runner-contract/*.py scripts/eval-land-gate-advisor.py
+          python3 -m py_compile examples/lease_demo/lease_demo.py examples/langchain_maidan.py examples/autogen_maidan.py examples/rest_maidan.py examples/claude-code/maidan-claimant/change_result.py examples/openrouter/claimant.py examples/seat-runner/*.py examples/runner-contract/*.py examples/run-record/*.py scripts/eval-land-gate-advisor.py
           python3 -c "import json,sys; [json.load(open(f)) for f in ['examples/cursor-mcp.json','examples/claude-desktop-mcp.json','examples/claude-code/mcp.json','examples/cursor/mcp.json']]; import tomllib; tomllib.load(open('examples/codex/config.toml','rb')); tomllib.load(open('examples/seat-runner/seats.example.toml','rb')); print('mcp configs valid')"
       - name: download the smoke images
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
