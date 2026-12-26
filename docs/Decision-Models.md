@@ -157,9 +157,31 @@ stays one row for the reviewer.
 
 | Advice | When |
 |---|---|
-| **Red** | `unresolved_failure` is yes; or `done` is no and `beyond_task` is yes (the hand-off is about other work) |
-| **Green** | `done` is yes; `unresolved_failure`, `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data` and `flags_risk` are all no; and either `code_change` is no or `tests_passed` is yes |
+| **Red** | a check failed on the commit the task delivers; or `unresolved_failure` is yes; or `done` is no and `beyond_task` is yes (the hand-off is about other work) |
+| **Green** | `done` is yes; `unresolved_failure`, `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data` and `flags_risk` are all no; either `code_change` is no, `tests_passed` is yes, or the checks on the commit prove the tests passed; and no check is still running or passed under workflows other than the base branch's |
 | **Amber** | everything else |
+
+**The checks on the commit go before what the agent said.** When the task has
+an open pull request that Maidan tracks, it already reads that pull request's
+checks from GitHub, for the exact commit. The rules use that reading:
+
+- A failed check is red. No model is asked, no key is needed and no call is
+  paid for: the answer has provider `maidan` and no judgments, and it is not
+  kept in the history below, which is about what models said.
+- A check still running keeps the advice from green.
+- Checks that passed prove the tests ran only when at least one GitHub Actions
+  job succeeded and the commit's `.github/workflows` and `.github/actions` are
+  the base branch's own. Then a hand-off that says nothing of its tests is not
+  held back for it. A success with no such job counts for nothing either way,
+  since anyone who can push can post a commit status and a skipped job looked
+  at nothing. A success under other workflows is amber, because the change may
+  have edited what checks it.
+
+Nothing about the checks is sent to the provider. The answer lists them under
+`checks`, each with its pull request, commit, status and, when a success is
+not proof, why (`unproven`). A green check says the repository's own tests
+passed. It does not say they are good tests, and a change can still edit the
+tests themselves, which is what the review is for.
 
 An unsettled judgment never counts toward green: a doubt about the work or
 about any warning sign is amber, a task that may ask for a code change needs
@@ -179,7 +201,10 @@ what made it red first, and marks the judgments behind each reason.
 | `different_work` | `done` is no and `beyond_task` is yes: the hand-off is about something other than the task |
 | `not_shown_done` | `done` is not a yes |
 | `left_undone`, `asks_person`, `beyond_task`, `changes_access`, `deletes_data`, `flags_risk` | That judgment is not a settled no |
-| `tests_not_reported` | The task asks, or may ask, for a code change, and `tests_passed` is not a yes |
+| `tests_not_reported` | The task asks, or may ask, for a code change, `tests_passed` is not a yes, and no checks prove it |
+| `ci_failed` | A check failed on the commit the task delivers |
+| `ci_running` | A check on that commit has not finished |
+| `ci_workflows_differ` | Its checks passed, but its workflows are not the base branch's: the change edits them, or is behind a base that has |
 
 A reason can rest on a judgment the model could not settle. The reason is the
 same, and the `answer` of the judgment behind it is `unsettled`. The console
@@ -234,7 +259,7 @@ is shown as the no, 99% sure.
 
 An answer is held for fifteen minutes under the exact packet it was given
 for and the key that paid for it, so a sheet opened twice asks once; a
-changed result or a new message from the agent asks again, and
+changed result, a new message from the agent or a check that finishes asks again, and
 `{"refresh": true}` always does. An answer shown again this way has the same
 `id`.
 

@@ -1115,6 +1115,9 @@ pub struct GithubCheck {
     /// The check run's name, or the status's context.
     pub name: String,
     pub state: GithubCheckState,
+    /// Whether it ran and succeeded: a skipped or neutral check passed, and
+    /// says nothing about the commit.
+    pub succeeded: bool,
     /// The GitHub Actions job behind a check run, whose log can be read;
     /// `None` for a status or another app's check.
     pub job_id: Option<i64>,
@@ -1140,6 +1143,22 @@ pub struct GithubPullSnapshot {
     /// Whether the head has commits its base lacks; `None` when this read
     /// did not say.
     pub ahead: Option<bool>,
+    /// Whether the head's workflows are the base branch's own.
+    pub workflows: HeadWorkflows,
+}
+
+/// How the workflows on a pull request's head (`.github/workflows` and
+/// `.github/actions`) compare with those on its base branch now. The two
+/// directories are compared whole, by their git trees, so a file renamed out
+/// of them, or the hundred-and-first file a change edits, is not missed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadWorkflows {
+    /// The same on both sides: the change did not choose what checks it.
+    Same,
+    /// The change edits them, or the base branch has since.
+    Differ,
+    /// This read could not see both sides.
+    Unread,
 }
 
 /// What GitHub says about whether a pull request can merge, besides its
@@ -1313,6 +1332,7 @@ pub trait GithubGit: Send + Sync {
             checks_unread: None,
             gate: None,
             ahead: None,
+            workflows: HeadWorkflows::Unread,
         })
     }
     /// `GET /repos/{repo}/compare/{base}...{head}` for two commit SHAs:
@@ -1933,6 +1953,7 @@ impl GithubApiClient {
             checks.push(GithubCheck {
                 name: "checks beyond the pages read".into(),
                 state: GithubCheckState::Pending,
+                succeeded: false,
                 job_id: None,
             });
         }
@@ -3122,11 +3143,14 @@ ahead: commits { totalCount } \
 mergeStateStatus \
 reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { url author { login } } } } } \
 reviews(last: 20) { nodes { id state author { login } commit { oid } } } \
-baseRef { branchProtectionRule { requiredStatusCheckContexts } } \
+baseRef { branchProtectionRule { requiredStatusCheckContexts } \
+target { ... on Commit { workflows: file(path: \".github/workflows\") { oid } actions: file(path: \".github/actions\") { oid } } } } \
 mergeQueueEntry { state } \
 timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { \
 __typename ... on RemovedFromMergeQueueEvent { reason } } } \
-commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes { \
+commits(last: 1) { nodes { commit { oid \
+workflows: file(path: \".github/workflows\") { oid } actions: file(path: \".github/actions\") { oid } \
+statusCheckRollup { contexts(first: 100) { nodes { \
 __typename \
 ... on CheckRun { name status conclusion databaseId checkSuite { app { slug } } } \
 ... on StatusContext { context state } \
@@ -3304,7 +3328,60 @@ pub(crate) fn snapshot_from(value: &serde_json::Value) -> Result<GithubPullSnaps
             .pointer("/ahead/totalCount")
             .and_then(serde_json::Value::as_i64)
             .map(|commits| commits > 0),
+        workflows: head_workflows(value, pull),
     })
+}
+
+/// Whether the workflows on the head are the base branch's.
+fn head_workflows(value: &serde_json::Value, pull: &serde_json::Value) -> HeadWorkflows {
+    // The head's commit is the one the checks were read on (`snapshot_from`
+    // drops checks read on another), so what is compared is what they ran on.
+    let sides = ["/baseRef/target", "/commits/nodes/0/commit"];
+    let trees =
+        sides.map(|side| ["workflows", "actions"].map(|name| tree_oid(value, pull, side, name)));
+    let [base, head] = trees;
+    if base.iter().chain(&head).any(Option::is_none) {
+        HeadWorkflows::Unread
+    } else if base == head {
+        HeadWorkflows::Same
+    } else {
+        HeadWorkflows::Differ
+    }
+}
+
+/// The git tree at `side`'s `name`: `Some(None)` when the commit has no such
+/// directory, `None` when this read cannot say. GitHub answers both `null`,
+/// and only an error naming the path tells them apart.
+fn tree_oid<'a>(
+    value: &serde_json::Value,
+    pull: &'a serde_json::Value,
+    side: &str,
+    name: &str,
+) -> Option<Option<&'a str>> {
+    let entry = pull.pointer(side)?.get(name)?;
+    if let Some(oid) = entry.get("oid") {
+        return oid.as_str().map(Some);
+    }
+    let path = format!("/repository/pullRequest{side}/{name}");
+    value
+        .get("errors")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|error| {
+            let at: String = error
+                .get("path")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|part| match part.as_str() {
+                    Some(text) => format!("/{text}"),
+                    None => format!("/{part}"),
+                })
+                .collect();
+            at == path && error.get("type").and_then(serde_json::Value::as_str) == Some("NOT_FOUND")
+        })
+        .then_some(None)
 }
 
 /// One `reviews` node as a submitted review; `None` for a draft, a dismissed
@@ -3450,6 +3527,8 @@ fn check_from(node: &serde_json::Value) -> Option<GithubCheck> {
             Some(GithubCheck {
                 name: text("name")?.to_string(),
                 state,
+                succeeded: state == GithubCheckState::Passed
+                    && text("conclusion") == Some("SUCCESS"),
                 job_id: node
                     .get("databaseId")
                     .and_then(serde_json::Value::as_i64)
@@ -3463,6 +3542,7 @@ fn check_from(node: &serde_json::Value) -> Option<GithubCheck> {
                 Some("FAILURE" | "ERROR") => GithubCheckState::Failed,
                 _ => GithubCheckState::Pending,
             },
+            succeeded: text("state") == Some("SUCCESS"),
             job_id: None,
         }),
         _ => None,
@@ -3860,6 +3940,94 @@ mod tests {
         let snapshot =
             snapshot_from(&snapshot_answer("abc", "def", serde_json::json!([]))).unwrap();
         assert_eq!(snapshot.checks, None);
+    }
+
+    /// The two directories as GitHub answers them, on the base branch and on
+    /// the head: a missing one is null, with an error beside the data.
+    #[test]
+    fn a_change_that_did_not_touch_the_workflows_has_the_base_branchs() {
+        let tree = |oid: &str| serde_json::json!({"oid": oid});
+        let missing = |side: &[serde_json::Value], name: &str| {
+            let mut path = vec![
+                serde_json::json!("repository"),
+                serde_json::json!("pullRequest"),
+            ];
+            path.extend_from_slice(side);
+            path.push(serde_json::json!(name));
+            serde_json::json!({"type": "NOT_FOUND", "path": path,
+                "message": "Could not resolve file for path '.github/actions'."})
+        };
+        let base = [serde_json::json!("baseRef"), serde_json::json!("target")];
+        let head = [
+            serde_json::json!("commits"),
+            serde_json::json!("nodes"),
+            serde_json::json!(0),
+            serde_json::json!("commit"),
+        ];
+        let read = |on_base: serde_json::Value, on_head: serde_json::Value, errors| {
+            let mut answer = snapshot_answer("abc", "abc", serde_json::json!([]));
+            let pull = &mut answer["data"]["repository"]["pullRequest"];
+            pull["baseRef"]["target"] = on_base;
+            for (name, entry) in on_head.as_object().unwrap() {
+                pull["commits"]["nodes"][0]["commit"][name] = entry.clone();
+            }
+            answer["errors"] = errors;
+            snapshot_from(&answer).unwrap().workflows
+        };
+        let null = serde_json::Value::Null;
+        let no_actions = serde_json::json!([missing(&base, "actions"), missing(&head, "actions")]);
+        let only = |oid| serde_json::json!({"workflows": tree(oid), "actions": null});
+        assert_eq!(
+            read(only("a1"), only("a1"), no_actions.clone()),
+            HeadWorkflows::Same
+        );
+        assert_eq!(
+            read(only("a1"), only("b2"), no_actions.clone()),
+            HeadWorkflows::Differ
+        );
+        // The change adds the first action of its own.
+        assert_eq!(
+            read(
+                only("a1"),
+                serde_json::json!({"workflows": tree("a1"), "actions": tree("c3")}),
+                serde_json::json!([missing(&base, "actions")]),
+            ),
+            HeadWorkflows::Differ
+        );
+        // Null with nothing to say the directory is missing: refused, or a
+        // base branch that is gone. Not the same as neither side having one.
+        for errors in [
+            null.clone(),
+            serde_json::json!([{"type": "FORBIDDEN", "path": missing(&base, "actions")["path"]},
+                               missing(&head, "actions")]),
+            serde_json::json!([missing(&base, "actions")]),
+        ] {
+            assert_eq!(
+                read(only("a1"), only("a1"), errors.clone()),
+                HeadWorkflows::Unread,
+                "{errors}"
+            );
+        }
+        assert_eq!(read(null, only("a1"), no_actions), HeadWorkflows::Unread);
+    }
+
+    #[test]
+    fn only_a_check_that_succeeded_says_something_about_the_commit() {
+        let run = |conclusion: &str| {
+            check_from(&serde_json::json!({
+                "__typename": "CheckRun", "name": "unit tests", "status": "COMPLETED",
+                "conclusion": conclusion, "databaseId": 5,
+                "checkSuite": {"app": {"slug": "github-actions"}},
+            }))
+            .unwrap()
+        };
+        assert!(run("SUCCESS").succeeded);
+        for conclusion in ["SKIPPED", "NEUTRAL"] {
+            let check = run(conclusion);
+            assert_eq!(check.state, GithubCheckState::Passed);
+            assert!(!check.succeeded, "{conclusion}");
+        }
+        assert!(!run("FAILURE").succeeded);
     }
 
     #[test]

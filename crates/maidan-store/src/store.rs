@@ -3332,6 +3332,12 @@ pub trait AssignmentStore: Send + Sync {
         &self,
         thread_id: ThreadId,
     ) -> Result<Vec<maidan_types::PullCi>, StoreError>;
+    /// The checks on each open pull request a thread delivers, as last read,
+    /// in the form a review packet pins them. One it only watches is left out.
+    async fn list_delivered_ci(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::CiEvidence>, StoreError>;
     /// The slots in a workspace: each with a capacity, and each in use, with
     /// how many live claims hold it.
     async fn list_slots(

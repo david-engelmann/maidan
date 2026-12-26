@@ -1408,6 +1408,18 @@ conversation around the evidence, so they move the version but not the root.
 `get_review_packet` (REST `GET /threads/:id/review-packet`) returns the latest.
 A packet is never changed. A later hand-off writes a new one.
 
+The manifest's `ci` says how the checks stood on each open pull request the
+thread delivers, as Maidan last read them from GitHub: the repository, the
+number, the commit, the status (`pending`, `success`, `failure` or
+`unreadable`) and the checks that failed. No member can write it. Work is often handed over
+before its checks end, so when they do, while the thread is in review and
+nobody but its workers has approved, Maidan writes the next packet itself:
+the same evidence with the new reading, `after_checks: true`, and a new root.
+An approval of the packet from before is then refused as stale, like any
+other. Once a reviewer's approval stands, its packet stays; a check that fails
+after it is said on the thread (`ci_failed`) and does not undo the approval.
+A pull request the thread only watches is not evidence of its work.
+
 `GET /threads/:id/evidence` (and `/ui/api/threads/:id/evidence` for the
 console) puts all of this on one timeline, oldest first: each artifact link,
 the standing result with its hash, each land-gate verdict, each hand-off with
@@ -1422,7 +1434,12 @@ handed. The thread panel shows the same timeline under "Evidence".
 The manifest also records an attestation tier for each piece of evidence,
 judged once at the hand-off. `verified` is a land-gate pass the close gate
 would accept, recorded as its own `land_gate` item with the pass's
-`artifact_sha` and its recorder. `attached` is an artifact or result from a
+`artifact_sha` and its recorder. So are the checks (`ci`, with no recorder)
+when all of them passed, at least one GitHub Actions job succeeded, and the
+commit's workflows are the base branch's own; a success that does not show
+that much is `self_reported`, with the reason in its `unproven`
+(`no_actions_job`, `workflows_differ` or `workflows_unread`), and checks that
+failed or have not finished carry no tier. `attached` is an artifact or result from a
 member who never worked the thread. `self_reported` is a worker's own result
 or link, including one a delegate that worked the thread wrote with someone
 else's token. The packet's `self_reported_only` is true when it holds evidence

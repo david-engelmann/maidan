@@ -95,6 +95,9 @@ mod channel_reads_for_member;
 #[path = "../child_threads.rs"]
 mod child_threads;
 
+#[path = "../ci_evidence.rs"]
+mod ci_evidence;
+
 #[path = "../claim_boot_grace.rs"]
 mod claim_boot_grace;
 

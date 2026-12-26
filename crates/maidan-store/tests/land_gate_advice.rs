@@ -279,6 +279,7 @@ fn read(ws: WorkspaceId, head: &str, status: CiStatus) -> NewPullCi {
         } else {
             Vec::new()
         },
+        unproven: None,
         log_tail: None,
         finished: status != CiStatus::Pending,
         merge_state: None,

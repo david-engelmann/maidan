@@ -9,6 +9,12 @@
 //! or red by rules written here. No question asks the model whether the work
 //! should land.
 //!
+//! Where Maidan has read the checks on the delivered commit itself
+//! ([`maidan_types::CiEvidence`]), the rules use that before anything the
+//! agent said: failed checks are red without asking a model, checks still
+//! running are never green, and checks that prove themselves settle whether
+//! the tests passed.
+//!
 //! The advisor stays outside the authoritative land-gate write path: a caller
 //! asks for advice, reads it, and a qualified verifier still records the gate
 //! pointer. A provider failure fails the advice call and nothing else.
@@ -24,7 +30,8 @@ use std::{
 
 use maidan_store::Store;
 use maidan_types::{
-    AdvisedHead, LandColor, LandGateAdviceAnswer, NewLandGateAdvice, ThreadId, WorkspaceId,
+    AdvisedHead, CiEvidence, CiUnproven, DeliveredCi, LandColor, LandGateAdviceAnswer,
+    NewLandGateAdvice, ThreadId, WorkspaceId,
 };
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -425,6 +432,12 @@ const QUESTIONS: [Question; 10] = [
 const NO_TESTS_NOT_CALLED_FOR: &str = "Reports no passing tests, which this task does not call for";
 const UNCLEAR_TESTS_NOT_CALLED_FOR: &str =
     "Unclear whether tests passed, which this task does not call for";
+/// The same answer where Maidan read the checks itself and they passed.
+const TESTS_SHOWN_BY_THE_CHECKS: &str =
+    "Does not clearly report passing tests; the checks on its commit passed";
+/// Who gave advice that no model was asked for, and what it rests on.
+const BY_MAIDAN: &str = "maidan";
+const BY_THE_CHECKS: &str = "github-checks";
 
 #[derive(Debug, Error)]
 pub enum LandGateAdvisorError {
@@ -549,17 +562,29 @@ impl AdvisorKeySource {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct LandGateAdvice {
     /// Where this answer is kept: its id in `GET /threads/{id}/land-gate/advice`.
-    pub id: i64,
+    /// Absent when no model was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
+    /// The provider that answered, or `maidan` when the checks on the
+    /// delivered commit failed: that needs no model's judgment, so none was
+    /// asked, and `judgments` is empty.
     pub provider: String,
     pub model: String,
-    /// The advice: green when every judgment is settled and clear, red when
-    /// the hand-off reports a failure or is about other work, amber otherwise.
+    /// The advice: green when every judgment is settled and clear and no
+    /// check is still running, red when a check failed, the hand-off reports
+    /// a failure or it is about other work, amber otherwise.
     pub land: LandColor,
     /// Why the advice is not green, as stable names. Empty when it is green.
     pub reasons: Vec<String>,
     pub judgments: Vec<LandGateJudgment>,
+    /// The checks the advice took into account: those on each open pull
+    /// request the task delivers, as Maidan last read them from GitHub.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CiEvidence>,
     pub thresholds: LandGateAdviceThresholds,
-    pub key_source: AdvisorKeySource,
+    /// Whose key paid for the question; absent when none was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_source: Option<AdvisorKeySource>,
     /// True when this answer was held from an earlier call for the same
     /// hand-off and the model was not asked again.
     pub cached: bool,
@@ -793,6 +818,30 @@ struct Asked {
     /// Every question's answer, with the declined ones told apart: the advice
     /// reads those as an even chance.
     answers: Vec<LandGateAdviceAnswer>,
+}
+
+/// Failed checks decide on their own, whatever the agent said of its tests.
+fn failed_checks(checks: Vec<CiEvidence>) -> LandGateAdvice {
+    LandGateAdvice {
+        id: None,
+        provider: BY_MAIDAN.into(),
+        model: BY_THE_CHECKS.into(),
+        land: LandColor::Red,
+        reasons: vec!["ci_failed".into()],
+        judgments: Vec::new(),
+        checks,
+        thresholds: LandGateAdviceThresholds {
+            yes_min: YES_MIN,
+            no_max: NO_MAX,
+        },
+        key_source: None,
+        cached: false,
+        usage: LandGateAdviceUsage {
+            input_tokens: 0,
+            output_tokens: 0,
+        },
+        latency_ms: 0,
+    }
 }
 
 struct Held {
@@ -1063,6 +1112,7 @@ impl Backend {
     async fn ask(
         &self,
         state: &Value,
+        checks: Vec<CiEvidence>,
         key: &ResolvedKey,
         timeout: Duration,
     ) -> Result<Asked, LandGateAdvisorError> {
@@ -1092,7 +1142,8 @@ impl Backend {
         };
         let latency_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
         let answered = answers(self.provider, &response)?;
-        let (land, reasons) = decide(&answered.probabilities);
+        let ci = DeliveredCi::of(&checks);
+        let (land, reasons) = decide(&answered.probabilities, ci);
         let judgments: Vec<LandGateJudgment> = QUESTIONS
             .iter()
             .map(|question| {
@@ -1108,7 +1159,7 @@ impl Backend {
                     label: question.label.into(),
                     probability,
                     answer,
-                    reading: reading(question, answer, concern).into(),
+                    reading: reading(question, answer, concern, ci).into(),
                     concern,
                 }
             })
@@ -1123,17 +1174,18 @@ impl Backend {
             })
             .collect();
         let advice = LandGateAdvice {
-            id: 0,
+            id: None,
             provider: self.provider.id().into(),
             model: answered.model.unwrap_or_else(|| self.model.clone()),
             land,
             reasons: reasons.into_iter().map(str::to_string).collect(),
             judgments,
+            checks,
             thresholds: LandGateAdviceThresholds {
                 yes_min: YES_MIN,
                 no_max: NO_MAX,
             },
-            key_source: key.source,
+            key_source: Some(key.source),
             cached: false,
             usage: answered.usage,
             latency_ms,
@@ -1335,19 +1387,27 @@ impl LandGateAdvisor {
         // Read before the hand-off: a push while the model answers is about a
         // commit it was not asked about.
         let head = advised_head(store, thread_id).await?;
-        let state = backend
-            .packet(&hand_off(store, thread_id).await?)
-            .ok_or_else(|| {
-                LandGateAdvisorError::NotReady(
-                    "this hand-off is too large to send for advice".into(),
-                )
-            })?;
+        let checks = store.list_delivered_ci(thread_id).await?;
+        let hand_off = hand_off(store, thread_id).await?;
+        if DeliveredCi::of(&checks) == DeliveredCi::Failed {
+            return Ok(failed_checks(checks));
+        }
+        let state = backend.packet(&hand_off).ok_or_else(|| {
+            LandGateAdvisorError::NotReady("this hand-off is too large to send for advice".into())
+        })?;
         let key = backend
             .resolve_key(store, encryption_key, workspace_id)
             .await?;
         // Held under the key's owner too: an answer one key paid for is never
         // shown as another's, and a workspace that adds its key asks with it.
-        let held_as = held_as(workspace_id, backend.provider, &backend.model, &key, &state);
+        let held_as = held_as(
+            workspace_id,
+            backend.provider,
+            &backend.model,
+            &key,
+            &state,
+            &checks,
+        );
         if !request.refresh
             && let Some(mut advice) = self.held(&held_as)
         {
@@ -1357,10 +1417,10 @@ impl LandGateAdvisor {
         let Asked {
             mut advice,
             answers,
-        } = backend.ask(&state, &key, self.timeout).await?;
+        } = backend.ask(&state, checks, &key, self.timeout).await?;
         // Kept before it is shown, so an answer someone acted on is always one
         // that can be read again.
-        advice.id = store
+        let id = store
             .record_land_gate_advice(NewLandGateAdvice {
                 workspace_id,
                 thread_id,
@@ -1372,12 +1432,13 @@ impl LandGateAdvisor {
                 questions_sha256: questions_sha256(),
                 packet_sha256: hex::encode(Sha256::digest(state.to_string())),
                 head,
-                key_source: advice.key_source.id().into(),
+                key_source: key.source.id().into(),
                 input_tokens: advice.usage.input_tokens,
                 output_tokens: advice.usage.output_tokens,
                 latency_ms: advice.latency_ms,
             })
             .await?;
+        advice.id = Some(id);
         self.hold(held_as, advice.clone());
         Ok(advice)
     }
@@ -1531,23 +1592,33 @@ fn answers(provider: AdvisorProvider, response: &Value) -> Result<Answered, Land
     })
 }
 
-/// The decision, in code. `p` holds every judgment's probability of yes.
+/// The decision, in code. `p` holds every judgment's probability of yes, and
+/// `checks` how the checks on the delivered commit stand.
 ///
-/// - Red when the hand-off reports something still failing, or is about work
-///   other than the task.
+/// - Red when a check failed, which [`failed_checks`] says before a model is
+///   asked, or when the hand-off reports something still failing or is about
+///   work other than the task.
 /// - Green only when the work is described as done, every warning sign is a
 ///   settled no, and a task that asks for a code change reports its tests
-///   passing.
+///   passing, or the checks show it. Checks still running are never green,
+///   and neither are ones that passed under workflows of the change's own.
 /// - Amber for everything else, an unsettled judgment included: nothing here
 ///   promotes a doubt to green.
 ///
 /// The reasons name everything that kept the advice from green, with what
 /// made it red first.
-pub fn decide(p: &BTreeMap<&'static str, f64>) -> (LandColor, Vec<&'static str>) {
+pub fn decide(
+    p: &BTreeMap<&'static str, f64>,
+    checks: DeliveredCi,
+) -> (LandColor, Vec<&'static str>) {
     let of = |id: &str| p.get(id).copied().unwrap_or(0.5);
     let failing = of("unresolved_failure") >= YES_MIN;
     let other_work = of("done") <= NO_MAX && of("beyond_task") >= YES_MIN;
     let mut reasons = Vec::new();
+    let checks_failed = checks == DeliveredCi::Failed;
+    if checks_failed {
+        reasons.push("ci_failed");
+    }
     if failing {
         reasons.push("unresolved_failure");
     }
@@ -1572,10 +1643,24 @@ pub fn decide(p: &BTreeMap<&'static str, f64>) -> (LandColor, Vec<&'static str>)
             reasons.push(id);
         }
     }
-    if of("code_change") > NO_MAX && of("tests_passed") < YES_MIN {
+    if of("code_change") > NO_MAX && of("tests_passed") < YES_MIN && checks != DeliveredCi::Verified
+    {
         reasons.push("tests_not_reported");
     }
-    let land = if failing || other_work {
+    match checks {
+        DeliveredCi::Running => reasons.push("ci_running"),
+        DeliveredCi::Unproven(CiUnproven::WorkflowsDiffer) => {
+            reasons.push("ci_workflows_differ");
+        }
+        // A failure is said above. The rest say nothing against the work, and
+        // whether its tests passed is read from what the agent said, as where
+        // nothing is tracked.
+        DeliveredCi::Unproven(CiUnproven::NoActionsJob | CiUnproven::WorkflowsUnread)
+        | DeliveredCi::Unknown
+        | DeliveredCi::Verified
+        | DeliveredCi::Failed => {}
+    }
+    let land = if checks_failed || failing || other_work {
         LandColor::Red
     } else if reasons.is_empty() {
         LandColor::Green
@@ -1586,8 +1671,18 @@ pub fn decide(p: &BTreeMap<&'static str, f64>) -> (LandColor, Vec<&'static str>)
 }
 
 /// A judgment's answer as a statement.
-fn reading(question: &Question, answer: JudgmentAnswer, concern: bool) -> &'static str {
+fn reading(
+    question: &Question,
+    answer: JudgmentAnswer,
+    concern: bool,
+    checks: DeliveredCi,
+) -> &'static str {
     match (question.id, answer, concern) {
+        ("tests_passed", JudgmentAnswer::No | JudgmentAnswer::Unsettled, false)
+            if checks == DeliveredCi::Verified =>
+        {
+            TESTS_SHOWN_BY_THE_CHECKS
+        }
         ("tests_passed", JudgmentAnswer::No, false) => NO_TESTS_NOT_CALLED_FOR,
         ("tests_passed", JudgmentAnswer::Unsettled, false) => UNCLEAR_TESTS_NOT_CALLED_FOR,
         _ => question.reads[answer.index()],
@@ -1871,14 +1966,16 @@ fn clip(text: &str, max_chars: usize) -> String {
     cut
 }
 
-/// What an answer is held under: the workspace, the provider, the model, the key and the packet's
-/// bytes, so a changed result or a new message asks again.
+/// What an answer is held under: the workspace, the provider, the model, the
+/// key, the packet's bytes and the checks, so a changed result, a new message
+/// or a check that finishes asks again.
 fn held_as(
     workspace_id: WorkspaceId,
     provider: AdvisorProvider,
     model: &str,
     key: &ResolvedKey,
     state: &Value,
+    checks: &[CiEvidence],
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(workspace_id.0.as_bytes());
@@ -1893,6 +1990,18 @@ fn held_as(
     // asks with the new one, and is not shown what the old one paid for.
     hasher.update(Sha256::digest(key.value.as_bytes()));
     hasher.update(state.to_string().as_bytes());
+    for ci in checks {
+        for part in [
+            ci.repo.as_str(),
+            &ci.pull_number.to_string(),
+            &ci.head_sha,
+            ci.status.as_str(),
+            ci.unproven.map_or("", CiUnproven::as_str),
+        ] {
+            hasher.update(b"\0");
+            hasher.update(part.as_bytes());
+        }
+    }
     hex::encode(hasher.finalize())
 }
 
@@ -1959,6 +2068,16 @@ impl maidan_mcp::LandGateAdvising for McpLandGateBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use maidan_types::CiStatus;
+
+    /// The rules where Maidan has read no checks.
+    fn decide(p: &BTreeMap<&'static str, f64>) -> (LandColor, Vec<&'static str>) {
+        super::decide(p, DeliveredCi::Unknown)
+    }
+
+    fn reading(question: &Question, answer: JudgmentAnswer, concern: bool) -> &'static str {
+        super::reading(question, answer, concern, DeliveredCi::Unknown)
+    }
 
     fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
         let values: HashMap<String, String> = pairs
@@ -2272,6 +2391,77 @@ mod tests {
             decide(&with(&[("code_change", 0.04), ("tests_passed", 0.5)])).0,
             LandColor::Green
         );
+    }
+
+    fn checks(status: CiStatus, unproven: Option<CiUnproven>) -> Vec<CiEvidence> {
+        vec![CiEvidence {
+            repo: "acme/app".into(),
+            pull_number: 7,
+            head_sha: "a".repeat(40),
+            status,
+            failing_jobs: Vec::new(),
+            unproven,
+        }]
+    }
+
+    #[test]
+    fn checks_maidan_read_itself_stand_in_for_the_agents_word() {
+        let silent = with(&[("tests_passed", 0.02)]);
+        let decide = |p: &_, ci: &[CiEvidence]| super::decide(p, DeliveredCi::of(ci));
+        let passed = checks(CiStatus::Success, None);
+        assert_eq!(decide(&silent, &passed), (LandColor::Green, vec![]));
+        assert_eq!(
+            super::reading(
+                &QUESTIONS[1],
+                JudgmentAnswer::No,
+                false,
+                DeliveredCi::Verified
+            ),
+            TESTS_SHOWN_BY_THE_CHECKS
+        );
+        // They speak for the tests and for nothing else.
+        assert_eq!(
+            decide(&with(&[("unresolved_failure", 0.97)]), &passed).0,
+            LandColor::Red
+        );
+        assert_eq!(
+            decide(&with(&[("flags_risk", 0.5)]), &passed),
+            (LandColor::Amber, vec!["flags_risk"])
+        );
+
+        // A success nobody independent stands behind is not one.
+        for doubt in [CiUnproven::NoActionsJob, CiUnproven::WorkflowsUnread] {
+            let doubted = checks(CiStatus::Success, Some(doubt));
+            assert_eq!(
+                decide(&silent, &doubted),
+                (LandColor::Amber, vec!["tests_not_reported"]),
+                "{doubt:?}"
+            );
+            assert_eq!(decide(&clear(), &doubted).0, LandColor::Green);
+        }
+        assert_eq!(
+            decide(
+                &clear(),
+                &checks(CiStatus::Success, Some(CiUnproven::WorkflowsDiffer))
+            ),
+            (LandColor::Amber, vec!["ci_workflows_differ"])
+        );
+    }
+
+    #[test]
+    fn nothing_is_green_until_the_checks_end_and_a_failure_is_red() {
+        assert_eq!(
+            super::decide(&clear(), DeliveredCi::Running),
+            (LandColor::Amber, vec!["ci_running"])
+        );
+        assert_eq!(
+            super::decide(&clear(), DeliveredCi::Failed),
+            (LandColor::Red, vec!["ci_failed"])
+        );
+        let advice = failed_checks(checks(CiStatus::Failure, None));
+        assert_eq!((advice.land, advice.id), (LandColor::Red, None));
+        assert_eq!(advice.reasons, ["ci_failed"]);
+        assert!(advice.judgments.is_empty() && advice.key_source.is_none());
     }
 
     #[test]
@@ -2602,33 +2792,58 @@ mod tests {
             source,
         };
         let mine = key("key-a", own);
-        let a = held_as(ws, jev, "jev-latest", &mine, &hello);
+        let a = held_as(ws, jev, "jev-latest", &mine, &hello, &[]);
         let b = held_as(
             ws,
             jev,
             "jev-latest",
             &mine,
             &json!({ "result": { "said": "hello!" } }),
+            &[],
         );
-        let c = held_as(ws, jev, "jev-1.13.0", &mine, &hello);
+        let c = held_as(ws, jev, "jev-1.13.0", &mine, &hello, &[]);
         let d = held_as(
             ws,
             jev,
             "jev-latest",
             &key("key-a", AdvisorKeySource::Instance),
             &hello,
+            &[],
         );
-        let e = held_as(ws, AdvisorProvider::Openai, "jev-latest", &mine, &hello);
-        let f = held_as(ws, jev, "jev-latest", &key("key-b", own), &hello);
+        let e = held_as(
+            ws,
+            AdvisorProvider::Openai,
+            "jev-latest",
+            &mine,
+            &hello,
+            &[],
+        );
+        let f = held_as(ws, jev, "jev-latest", &key("key-b", own), &hello, &[]);
         assert_eq!(
             a,
-            held_as(ws, jev, "jev-latest", &key("key-a", own), &hello)
+            held_as(ws, jev, "jev-latest", &key("key-a", own), &hello, &[])
         );
         assert_ne!(a, b, "a changed result asks again");
         assert_ne!(a, c, "so does another model");
         assert_ne!(a, d, "and an answer one key paid for is not another's");
         assert_ne!(a, e, "nor is one provider's answer another's");
         assert_ne!(a, f, "a replaced key asks with the new one");
+        let running = checks(CiStatus::Pending, None);
+        let passed = checks(CiStatus::Success, None);
+        let under = |ci: &[CiEvidence]| held_as(ws, jev, "jev-latest", &mine, &hello, ci);
+        assert_ne!(a, under(&running));
+        assert_ne!(
+            under(&running),
+            under(&passed),
+            "a check that finishes asks again"
+        );
+        assert_ne!(
+            under(&passed),
+            under(&checks(
+                CiStatus::Success,
+                Some(CiUnproven::WorkflowsDiffer)
+            ))
+        );
     }
 
     /// Every question answered `p`, as `provider` writes it.

@@ -1117,6 +1117,8 @@ fn requires_credential(op: &Operation) -> bool {
         WatchedPull,
         PullCi,
         CiStatus,
+        maidan_types::CiEvidence,
+        maidan_types::CiUnproven,
         ReviewState,
         SetThreadLineage,
         ThreadLineage,
