@@ -54,6 +54,7 @@ pub mod secret;
 pub mod share;
 pub mod signed_export;
 pub mod skills;
+pub mod slack_account;
 pub mod spawn;
 pub mod suspension;
 pub mod tap;
@@ -118,6 +119,7 @@ pub use secret::*;
 pub use share::*;
 pub use signed_export::*;
 pub use skills::*;
+pub use slack_account::*;
 pub use spawn::*;
 pub use suspension::{
     LiftedSuspension, SuspendWorkspace, WorkspaceSuspension, WORKSPACE_SUSPENDED,

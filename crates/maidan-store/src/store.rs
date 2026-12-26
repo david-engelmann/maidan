@@ -3727,7 +3727,8 @@ pub trait AssignmentStore: Send + Sync {
     ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError>;
     /// Post a person's answer to question `id` in their name, record it on the
     /// question and drop the declaration that waited on it. The caller has
-    /// checked that `answered_by` is a person acting for themselves.
+    /// checked that `answered_by` is a person acting for themselves; `via`
+    /// names the bridge they answered through, if not Maidan.
     async fn answer_thread_question(
         &self,
         thread_id: ThreadId,
@@ -3735,7 +3736,38 @@ pub trait AssignmentStore: Send + Sync {
         answer: maidan_types::NewQuestionAnswer,
         answered_by: MemberId,
         dm_conversation_id: Option<DmConversationId>,
+        via: Option<maidan_types::MessageProvenance>,
     ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError>;
+    /// Ask to link a Slack account to a member, in place of any before it.
+    /// Refused within a minute of the last.
+    async fn request_slack_account(
+        &self,
+        workspace_id: WorkspaceId,
+        member_id: MemberId,
+        asked: maidan_types::SlackAccountRequest,
+    ) -> Result<maidan_types::SlackAccount, StoreError>;
+    /// Confirm a request, clicked by `user` on an inbound route that serves
+    /// `scope`. `None` when there is none for that account to confirm.
+    async fn confirm_slack_account(
+        &self,
+        scope: maidan_types::InboundScope,
+        request_id: uuid::Uuid,
+        user: &maidan_types::SlackUser,
+    ) -> Result<Option<MemberId>, StoreError>;
+    /// The member's Slack account, confirmed or not.
+    async fn get_slack_account(
+        &self,
+        member_id: MemberId,
+    ) -> Result<Option<maidan_types::SlackAccount>, StoreError>;
+    /// Unlink it. Whether there was one.
+    async fn remove_slack_account(&self, member_id: MemberId) -> Result<bool, StoreError>;
+    /// The person a Slack user answers as in a workspace, or `None`: no
+    /// confirmed account, or a member who may no longer sign in.
+    async fn slack_account_member(
+        &self,
+        workspace_id: WorkspaceId,
+        user: &maidan_types::SlackUser,
+    ) -> Result<Option<MemberId>, StoreError>;
     /// Take a person's message as the answer, in their own words, to the
     /// question that was open when they wrote it. Whether there was one.
     async fn answer_thread_question_by_message(

@@ -160,7 +160,7 @@ pub async fn workspace_slack_events(
 
 /// Whether the request carries Slack's signature of `body` under
 /// `signing_secret`, inside the replay window.
-fn request_is_signed(headers: &HeaderMap, signing_secret: &str, body: &str) -> bool {
+pub(crate) fn request_is_signed(headers: &HeaderMap, signing_secret: &str, body: &str) -> bool {
     let timestamp = headers
         .get("x-slack-request-timestamp")
         .and_then(|v| v.to_str().ok())
@@ -379,7 +379,20 @@ pub trait SlackSender: Send + Sync {
         thread_ts: Option<&str>,
     ) -> Result<Option<ExternalRef>, SlackError>;
 
-    /// Edit a message posted earlier, addressed by channel + `ts`.
+    /// Post a message laid out in `blocks`, with `text` for the notification.
+    /// A sender that lays nothing out posts the text.
+    async fn post_blocks(
+        &self,
+        channel: &str,
+        text: &str,
+        blocks: &serde_json::Value,
+    ) -> Result<Option<ExternalRef>, SlackError> {
+        let _ = blocks;
+        self.post_message(channel, text, None).await
+    }
+
+    /// Edit a message posted earlier, addressed by channel + `ts`. It becomes
+    /// `text` alone: any buttons go.
     async fn update_message(&self, channel: &str, ts: &str, text: &str) -> Result<(), SlackError>;
 
     /// The host this sender posts to: its key in the shared retry budget.
@@ -425,6 +438,23 @@ impl SlackWebClient {
             .filter(|t| !t.is_empty())
             .unwrap_or("Slack")
             .to_string())
+    }
+
+    async fn post(
+        &self,
+        channel: &str,
+        payload: serde_json::Value,
+    ) -> Result<Option<ExternalRef>, SlackError> {
+        let v = self.call("chat.postMessage", payload).await?;
+        // The message is posted either way — a missing `ts` costs us the ability
+        // to edit it later, and must not be reported as a failed delivery.
+        Ok(v.get("ts")
+            .and_then(|t| t.as_str())
+            .filter(|t| !t.is_empty())
+            .map(|ts| ExternalRef::Slack {
+                channel_id: channel.to_string(),
+                ts: ts.to_string(),
+            }))
     }
 
     /// Call a Slack Web API method and decode its envelope. Slack answers logical
@@ -477,22 +507,24 @@ impl SlackSender for SlackWebClient {
         if let Some(parent) = thread_ts {
             payload["thread_ts"] = serde_json::Value::String(parent.to_string());
         }
-        let v = self.call("chat.postMessage", payload).await?;
-        // The message is posted either way — a missing `ts` costs us the ability
-        // to edit it later, and must not be reported as a failed delivery.
-        Ok(v.get("ts")
-            .and_then(|t| t.as_str())
-            .filter(|t| !t.is_empty())
-            .map(|ts| ExternalRef::Slack {
-                channel_id: channel.to_string(),
-                ts: ts.to_string(),
-            }))
+        self.post(channel, payload).await
+    }
+
+    async fn post_blocks(
+        &self,
+        channel: &str,
+        text: &str,
+        blocks: &serde_json::Value,
+    ) -> Result<Option<ExternalRef>, SlackError> {
+        let payload = serde_json::json!({ "channel": channel, "text": text, "blocks": blocks });
+        self.post(channel, payload).await
     }
 
     async fn update_message(&self, channel: &str, ts: &str, text: &str) -> Result<(), SlackError> {
         self.call(
             "chat.update",
-            serde_json::json!({ "channel": channel, "ts": ts, "text": text }),
+            // Without `blocks` Slack keeps the ones the message had.
+            serde_json::json!({ "channel": channel, "ts": ts, "text": text, "blocks": [] }),
         )
         .await
         .map(|_| ())

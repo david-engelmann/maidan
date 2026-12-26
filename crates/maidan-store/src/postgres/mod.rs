@@ -92,6 +92,7 @@ mod secret_egress_hosts;
 mod secrets;
 mod sessions;
 mod share_tickets;
+mod slack_accounts;
 mod slack_links;
 mod slash_commands;
 mod spawn;

@@ -4032,6 +4032,7 @@ macro_rules! store_delegations {
                 answer: maidan_types::NewQuestionAnswer,
                 answered_by: MemberId,
                 dm_conversation_id: Option<DmConversationId>,
+                via: Option<maidan_types::MessageProvenance>,
             ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError> {
                 messages::refuse_past_stored_bytes(self.pool(), &self.usage_meters, thread_id)
                     .await?;
@@ -4043,8 +4044,46 @@ macro_rules! store_delegations {
                     answer,
                     answered_by,
                     dm_conversation_id,
+                    via,
                 )
                 .await
+            }
+
+            async fn request_slack_account(
+                &self,
+                workspace_id: WorkspaceId,
+                member_id: MemberId,
+                asked: maidan_types::SlackAccountRequest,
+            ) -> Result<maidan_types::SlackAccount, StoreError> {
+                slack_accounts::request(self.pool(), workspace_id, member_id, asked).await
+            }
+
+            async fn confirm_slack_account(
+                &self,
+                scope: maidan_types::InboundScope,
+                request_id: uuid::Uuid,
+                user: &maidan_types::SlackUser,
+            ) -> Result<Option<MemberId>, StoreError> {
+                slack_accounts::confirm(self.pool(), scope, request_id, user).await
+            }
+
+            async fn get_slack_account(
+                &self,
+                member_id: MemberId,
+            ) -> Result<Option<maidan_types::SlackAccount>, StoreError> {
+                slack_accounts::get(self.pool(), member_id).await
+            }
+
+            async fn remove_slack_account(&self, member_id: MemberId) -> Result<bool, StoreError> {
+                slack_accounts::remove(self.pool(), member_id).await
+            }
+
+            async fn slack_account_member(
+                &self,
+                workspace_id: WorkspaceId,
+                user: &maidan_types::SlackUser,
+            ) -> Result<Option<MemberId>, StoreError> {
+                slack_accounts::member(self.pool(), workspace_id, user).await
             }
 
             async fn answer_thread_question_by_message(

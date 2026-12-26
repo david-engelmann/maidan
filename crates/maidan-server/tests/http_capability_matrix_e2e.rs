@@ -438,6 +438,9 @@ fn apply_route_defaults(
     if path.ends_with("/email") && method == "PUT" {
         return b.json(&json!({ "email": "user@example.com" }));
     }
+    if path.ends_with("/slack-account") && method == "PUT" {
+        return b.json(&json!({ "slack_user_id": "U012AB3CD" }));
+    }
     if path.ends_with("/delivery-mode") && method == "PUT" {
         return b.json(&json!({ "mode": "digest" }));
     }

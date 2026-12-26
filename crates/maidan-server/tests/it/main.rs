@@ -785,6 +785,9 @@ mod signup_rate_limit_e2e;
 #[path = "../skills_rest_e2e.rs"]
 mod skills_rest_e2e;
 
+#[path = "../slack_answers_e2e.rs"]
+mod slack_answers_e2e;
+
 #[path = "../slack_egress_e2e.rs"]
 mod slack_egress_e2e;
 

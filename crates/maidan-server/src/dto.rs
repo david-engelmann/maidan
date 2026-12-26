@@ -1653,6 +1653,14 @@ pub struct SetDeliveryMode {
     pub mode: EmailDeliveryMode,
 }
 
+/// Body for `PUT /members/:id/slack-account`: the member ID from the person's
+/// Slack profile.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkSlackAccount {
+    pub slack_user_id: String,
+}
+
 /// A member's current email delivery mode.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeliveryModeView {

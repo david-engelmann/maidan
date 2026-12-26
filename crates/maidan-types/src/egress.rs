@@ -84,6 +84,10 @@ pub enum EgressKind {
     /// by the cancel or the close itself, for a pull request the change flow
     /// opened for that task.
     Withdraw,
+    /// An agent's question, for the Slack account of a person it concerns.
+    /// The body names the question and the member, and the message is written
+    /// when it is sent.
+    Question,
 }
 
 impl EgressKind {
@@ -93,6 +97,7 @@ impl EgressKind {
             Self::Result => "result",
             Self::Notice => "notice",
             Self::Withdraw => "withdraw",
+            Self::Question => "question",
         }
     }
 
@@ -101,6 +106,7 @@ impl EgressKind {
             "result" => Self::Result,
             "notice" => Self::Notice,
             "withdraw" => Self::Withdraw,
+            "question" => Self::Question,
             _ => Self::Projector,
         }
     }
