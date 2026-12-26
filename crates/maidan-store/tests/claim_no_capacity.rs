@@ -364,6 +364,61 @@ async fn only_the_holder_can_say_so(store: &dyn Store, pool: &Pool) {
     );
 }
 
+/// Runs `change` while another transaction holds `member`'s row, as a SCIM
+/// deactivation does before it releases the member's threads, and checks that
+/// `change` waits for the member without having locked `thread`: the other
+/// order is a deadlock.
+async fn waits_for_the_member_first<T>(
+    pool: &sqlx::PgPool,
+    member: MemberId,
+    thread: ThreadId,
+    change: impl std::future::Future<Output = T>,
+) -> T {
+    let mut scim = pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM maidan_members WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(member.0)
+        .execute(&mut *scim)
+        .await
+        .expect("lock the member");
+    let deactivate = async {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for tries in 0.. {
+            let blocked: i64 = sqlx::query_scalar(waiting)
+                .fetch_one(pool)
+                .await
+                .expect("activity");
+            if blocked > 0 {
+                break;
+            }
+            assert!(tries < 200, "the change never waited for the member");
+            tokio::time::sleep(StdDuration::from_millis(25)).await;
+        }
+        sqlx::query("SELECT 1 FROM maidan_threads WHERE id = $1 FOR UPDATE NOWAIT")
+            .bind(thread.0)
+            .execute(&mut *scim)
+            .await
+            .expect("the waiting change holds no thread lock");
+        scim.commit().await.expect("commit");
+    };
+    let (changed, ()) = tokio::join!(change, deactivate);
+    changed
+}
+
+async fn the_member_is_locked_before_the_thread(store: &dyn Store, pool: &sqlx::PgPool) {
+    let r = room(store, "lock order").await;
+    let first = task(store, r.channel, "first").await;
+    let second = task(store, r.channel, "second").await;
+    let held = next(store, &r, r.a).await.expect("first");
+    let until = Some(Utc::now() + Duration::hours(1));
+    waits_for_the_member_first(pool, r.a, first, out(store, &held, r.a, until)).await;
+    let claim = store.claim_thread_with_event(second, r.a);
+    let (claim, _) = waits_for_the_member_first(pool, r.a, second, claim)
+        .await
+        .expect("claim by name");
+    assert!(claim.claimed);
+}
+
 async fn run_suite(store: &dyn Store, pool: &Pool) {
     a_member_out_of_capacity_is_offered_nothing_until_then(store, pool).await;
     the_default_never_shortens_a_named_time(store, pool).await;
@@ -413,5 +468,6 @@ async fn a_release_can_say_no_capacity_until_a_time_on_postgres() {
         .expect("connect");
     run_postgres_migrations(&pool).await.expect("migrate");
     let store = PostgresStore::for_tests(pool.clone());
+    the_member_is_locked_before_the_thread(&store, &pool).await;
     run_suite(&store, &Pool::Postgres(pool)).await;
 }

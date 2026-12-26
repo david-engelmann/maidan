@@ -624,8 +624,9 @@ reads as a change with no engine and no threat model.
 A claimant waits for work without polling: MCP
 `claim_next_workspace_thread` takes `wait_ms` (up to 300000). With nothing
 claimable it waits for work to become claimable (a new thread, a dependency
-finishing, a claim released or expiring, a thread reopened) and claims it,
-or answers null at the deadline. A session claimant calls it in a loop with
+finishing, a claim released or expiring, a thread reopened) and claims it.
+At the deadline it tries once more, for work that only time freed (a capacity
+hold or a backoff that ran out), and answers null if there is none. A session claimant calls it in a loop with
 `engine: "session"` and a long `wait_ms`, and needs no event stream of its
 own.
 

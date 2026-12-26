@@ -770,6 +770,7 @@ pub async fn claim(
     // the claim. Only a *winning* claim records — a losing compare-and-set
     // never held the thread.
     let mut tx = pool.begin().await?;
+    let held_back = super::members::lock_capacity_hold_in_tx(&mut tx, member_id, true).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
     super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
@@ -792,7 +793,9 @@ pub async fn claim(
             // Returning drops `tx`, rolling the claim back.
             super::task_fingerprints::refuse_duplicate_claim_on(&mut tx, thread_id).await?;
             thread_workers::record_in_tx(&mut tx, thread_id, member_id).await?;
-            super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
+            if held_back {
+                super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
+            }
             tx.commit().await?;
             Ok(ThreadClaimResult {
                 thread: row_to_thread(&row)?,
@@ -818,6 +821,7 @@ pub async fn claim_with_event(
     member_id: MemberId,
 ) -> Result<(ThreadClaimResult, Option<StoredEvent>), StoreError> {
     let mut tx = pool.begin().await?;
+    let held_back = super::members::lock_capacity_hold_in_tx(&mut tx, member_id, true).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
     super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
@@ -840,7 +844,9 @@ pub async fn claim_with_event(
             // lock it holds, so a concurrent release cannot open a gap (#1580).
             // Returning drops `tx`, rolling the claim back.
             super::task_fingerprints::refuse_duplicate_claim_on(&mut tx, thread_id).await?;
-            super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
+            if held_back {
+                super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
+            }
             let thread = row_to_thread(&row)?;
             let stored = append_assignment_event(&mut tx, &thread, member_id, None, None).await?;
             tx.commit().await?;
@@ -1663,6 +1669,9 @@ async fn release_with_event_in_tx(
     lease_clock: DateTime<Utc>,
     decline: Option<ClaimDecline>,
 ) -> Result<(Thread, StoredEvent), StoreError> {
+    if matches!(decline, Some(ClaimDecline::NoCapacity { .. })) {
+        super::members::lock_capacity_hold_in_tx(tx, member_id, false).await?;
+    }
     if let Some(decline) = decline {
         super::review_family::refuse_unfounded_decline_in_tx(
             tx,

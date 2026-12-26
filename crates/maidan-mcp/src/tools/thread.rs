@@ -1512,6 +1512,7 @@ pub(super) async fn claim_next_workspace_thread(
         _ => None,
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms as u64);
+    let mut waited_out = false;
     loop {
         if at_wip_limit(server.store.as_ref(), workspace_id, auth.member_id()).await? {
             return Ok(content_json(&Value::Null));
@@ -1528,13 +1529,18 @@ pub(super) async fn claim_next_workspace_thread(
                 a.kind,
             )
             .await?;
-        let Some(stream) = signals.as_mut().filter(|_| claimed.0.is_none()) else {
+        let wait_on = claimed.0.is_none() && !waited_out;
+        let Some(stream) = signals.as_mut().filter(|_| wait_on) else {
             return publish_claim(server, claimed).await;
         };
         publish_claim(server, claimed).await?;
         match tokio::time::timeout_at(deadline, stream.next()).await {
-            Err(_) | Ok(None) => return Ok(content_json(&Value::Null)),
-            Ok(Some(_)) => continue,
+            // Time alone frees some work, and no event says so: a capacity
+            // hold or an empty release's backoff runs out, or a thread stops
+            // being kept for someone else. So the deadline is one last try.
+            Err(_) => waited_out = true,
+            Ok(None) => return Ok(content_json(&Value::Null)),
+            Ok(Some(_)) => {}
         }
     }
 }
