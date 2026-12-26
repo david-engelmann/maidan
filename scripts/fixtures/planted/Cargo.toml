@@ -1,0 +1,15 @@
+# A crate with faults in it on purpose. The nightly jobs run their tool here
+# first (`scripts/mutants.sh canary`, `scripts/kani-proofs.sh`) and stop if it
+# does not find them: a tool that finds nothing where there is something says
+# nothing about the crates it runs on next.
+[package]
+name = "planted-faults"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+# Its own workspace, so no build of the repo's crates includes it.
+[workspace]

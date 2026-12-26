@@ -799,6 +799,7 @@ function EvidenceBlock({ read, items, retry }: { read: PacketRead | null; items:
             <li key={`${e.kind}-${e.sha ?? i}`} className="ev-item" data-ev={e.kind}>
               <span className="ev-kind">{e.kind === "artifact" ? "File" : sentence(e.label)}</span>
               {e.kind === "artifact" && <span className="ev-name">{e.label}</span>}
+              {e.about && <span className="ev-name">{e.about}</span>}
               {e.sha && <code className="ev-hash" title={e.sha}>{shortHash(e.sha)}</code>}
               {e.tier && <span className={`ev-tier tier-${e.tier.wire}`} data-tier={e.tier.wire} title={e.tier.title}>{e.tier.word}</span>}
               {e.unlinked && <span className="ev-unlinked">no longer linked to the task</span>}

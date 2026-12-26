@@ -346,6 +346,10 @@ pub fn router(state: AppState) -> Router {
             get(routes::get_workspace_usage_seats),
         )
         .route(
+            "/workspaces/{id}/usage-rework",
+            get(routes::get_workspace_usage_rework),
+        )
+        .route(
             "/workspaces/{id}/tombstones",
             get(routes::list_workspace_tombstones),
         )
@@ -831,6 +835,10 @@ pub fn router(state: AppState) -> Router {
             "/threads/{id}/claim/acknowledge",
             post(routes::acknowledge_claim),
         )
+        .route(
+            "/threads/{id}/claim/checkpoint",
+            post(routes::checkpoint_claim),
+        )
         .route("/threads/{id}/claim/release", post(routes::release_claim))
         .route(
             "/threads/{id}/close-abandoned",
@@ -1150,7 +1158,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/threads/{id}/land-gate/advice",
-            post(routes::advise_land_gate),
+            post(routes::advise_land_gate).merge(get(routes::list_land_gate_advice)),
+        )
+        .route(
+            "/workspaces/{id}/land-gate/advice",
+            get(routes::list_workspace_land_gate_advice),
         )
         .route(
             "/workspaces/{id}/land-gate/advisor",

@@ -649,6 +649,12 @@ fn apply_route_defaults(
             "claim_lease_id": uuid::Uuid::nil()
         }));
     }
+    if path == "/threads/{id}/claim/checkpoint" && method == "POST" {
+        return b.json(&json!({
+            "claim_lease_id": uuid::Uuid::nil(),
+            "next_step": "run the tests"
+        }));
+    }
     if path == "/threads/{id}/claim/release" && method == "POST" {
         return b.json(&json!({
             "claim_lease_id": uuid::Uuid::nil()
@@ -1483,6 +1489,57 @@ async fn usage_seats_sum_the_callers_workspace_by_member_and_refuse_another() {
     assert_eq!(s, StatusCode::OK, "{costs}");
     assert_eq!(costs["seats"], json!([]));
     assert_eq!(costs["usd_micros"], 0);
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn rework_is_read_in_the_callers_workspace_and_refuses_another() {
+    let h = spawn().await;
+    let a = tenant(h.store.as_ref(), "a").await;
+    let b = tenant(h.store.as_ref(), "b").await;
+    // The agent's work is handed over and sent back by the admin.
+    report_usage(&h, &a, a.thread, 10).await;
+    h.store
+        .transition_thread(a.thread, a.agent, maidan_fsm::ThreadAction::StartReview)
+        .await
+        .unwrap();
+    let sent = h
+        .store
+        .submit_review(
+            a.thread,
+            a.admin,
+            maidan_types::ReviewDecision::RequestChanges,
+            None,
+            None,
+        )
+        .await;
+    assert!(sent.is_ok(), "{:?}", sent.err());
+
+    let path = format!("/workspaces/{}/usage-rework", a.workspace.0);
+    let (s, rework) = read(&h, &path, &a.admin_token).await;
+    assert_eq!(s, StatusCode::OK, "{rework}");
+    assert_eq!(rework["truncated"], json!(false));
+    assert_eq!(rework["unattributed"], json!([]), "{rework}");
+    let groups = rework["groups"].as_array().cloned().unwrap_or_default();
+    assert_eq!(groups.len(), 1, "{rework}");
+    assert_eq!(groups[0]["kind"], json!("change"));
+    assert_eq!(groups[0]["rounds"], 1);
+    assert_eq!(groups[0]["sent_back"], 1);
+    assert!(
+        !rework.to_string().contains(&a.agent.0.to_string()),
+        "no agent is named: {rework}"
+    );
+
+    let refused = read(&h, &path, &b.admin_token).await;
+    assert_refused(&path, &refused, &[a.workspace.0.to_string()]);
+
+    let backwards = format!("{path}?since=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z");
+    let (s, body) = read(&h, &backwards, &a.admin_token).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let future = format!("{path}?since=2999-01-01T00:00:00Z");
+    let (s, none) = read(&h, &future, &a.admin_token).await;
+    assert_eq!(s, StatusCode::OK, "{none}");
+    assert_eq!(none["groups"], json!([]));
     h.shutdown().await;
 }
 

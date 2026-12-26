@@ -491,6 +491,12 @@ pub struct ContextTail {
     /// it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ci: Vec<crate::pull_ci::PullCi>,
+    /// Where the work stands, as the last claim holder that wrote a checkpoint
+    /// left it: its own words, not evidence. In the tail because each one
+    /// replaces the last. Absent from an as-of pack, which could only show
+    /// today's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<crate::ClaimCheckpoint>,
 }
 
 impl ContextTail {
@@ -516,6 +522,7 @@ impl ContextTail {
             prefix_bytes,
             notices: thread.notices.clone(),
             ci: thread.ci.clone(),
+            checkpoint: thread.checkpoint.clone(),
         }
     }
 }
@@ -998,6 +1005,7 @@ mod tests {
             last_progress_at: None,
             stalled: false,
             human_wait: None,
+            checkpoint: None,
             notices: Vec::new(),
             plan_state: None,
             withheld: None,
@@ -1285,6 +1293,7 @@ mod tests {
             last_progress_at: None,
             stalled: false,
             human_wait: None,
+            checkpoint: None,
             notices: Vec::new(),
             plan_state: None,
             withheld: None,

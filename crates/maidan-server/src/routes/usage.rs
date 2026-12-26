@@ -139,6 +139,31 @@ pub async fn get_workspace_usage_seats(
     Ok(Json(state.store.seat_costs(query).await?))
 }
 
+/// What review sent back and what review cost in `[since, until)`, charged to
+/// the model and effort of the claim whose work was read, by kind of task and
+/// area. What cannot be charged is listed with the reason. No member is named:
+/// it compares models, not agents. A task the caller may not read is counted
+/// without its id. `workspace:read`, the caller's workspace only.
+pub async fn get_workspace_usage_rework(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ApiPath(id): ApiPath<uuid::Uuid>,
+    ApiQuery(params): ApiQuery<crate::dto::ReworkParams>,
+) -> ApiResult<Json<maidan_types::Rework>> {
+    let workspace_id = WorkspaceId(id);
+    cap(&auth, maidan_auth::capability::WORKSPACE_READ)?;
+    ensure_workspace(&auth, workspace_id)?;
+    state.store.get_workspace(workspace_id).await?;
+    let query = maidan_types::ReworkQuery {
+        workspace_id,
+        reader: auth.member_id(),
+        since: params.since,
+        until: params.until,
+    };
+    query.validate().map_err(ApiError::BadRequest)?;
+    Ok(Json(state.store.rework(query).await?))
+}
+
 /// The same rollup for one member of the caller's workspace.
 pub async fn get_member_usage_rollup(
     State(state): State<AppState>,

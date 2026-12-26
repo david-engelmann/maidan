@@ -253,6 +253,10 @@ pub fn init() {
             "Lapsed claim leases the claim reaper returned to the queue (each with a ClaimExpired)"
         );
         describe_counter!(
+            "maidan_tasks_failed_claims_total",
+            "Tasks held for a person because their claims came to nothing too many times in a row (each with a failed_claims approval gate)"
+        );
+        describe_counter!(
             "maidan_claims_unacknowledged_total",
             "Leased claims reported as never acknowledged (each with a ClaimUnacknowledged)"
         );

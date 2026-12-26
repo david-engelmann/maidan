@@ -2957,6 +2957,7 @@ dependencies = [
 name = "maidan-observability"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "maidan-types",
  "metrics",
  "metrics-exporter-opentelemetry",
@@ -2964,10 +2965,12 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

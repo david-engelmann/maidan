@@ -175,6 +175,22 @@ pub fn get_workspace_usage_routing() {}
 )]
 pub fn get_workspace_usage_seats() {}
 
+/// What review sent back and cost, charged to the model and effort that wrote it
+#[utoipa::path(
+    get,
+    path = "/workspaces/{id}/usage-rework",
+    tag = "workspaces",
+    params(("id" = Uuid, Path, description = "Workspace id"), ReworkParams),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = Rework),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    )
+)]
+pub fn get_workspace_usage_rework() {}
+
 /// List a workspace's withdrawn messages
 #[utoipa::path(
     get,
@@ -782,6 +798,32 @@ pub fn renew_claim() {}
 )]
 pub fn acknowledge_claim() {}
 
+/// Leave a checkpoint on a claim
+///
+/// A short note of where the work stands, for whoever holds the task next. The
+/// next claim answer, the thread read and the context pack carry it as
+/// `checkpoint`, marked as the writer's own words and not evidence. Send the
+/// whole checkpoint each time: it replaces the last one. It outlives the
+/// claim, so work a lapsed lease would have lost can be picked up. Only the
+/// holder of the live lease writes one; any other caller gets 409
+/// `claim-lost`, as for a renewal. At least one field must say something.
+#[utoipa::path(
+    post,
+    path = "/threads/{id}/claim/checkpoint",
+    tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    request_body = CheckpointClaim,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = ClaimCheckpoint, description = "The checkpoint as stored (current holder with the matching fencing token)"),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    )
+)]
+pub fn checkpoint_claim() {}
+
 /// Release a claim
 ///
 /// Only the holder of the live lease releases. A lease that expired, was
@@ -797,7 +839,7 @@ pub fn acknowledge_claim() {}
     request_body = ReleaseClaim,
     security(("bearerAuth" = [])),
     responses(
-        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token)"),
+        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"),
         (status = 400, response = BadRequest),
         (status = 403, response = Forbidden),
         (status = 404, response = NotFound),

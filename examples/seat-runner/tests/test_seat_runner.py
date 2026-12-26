@@ -1,8 +1,10 @@
 """The seat runner against a fake Maidan, a fake `capped` and a fake harness."""
+import functools
 import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -10,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -17,15 +20,18 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import seat_runner  # noqa: E402
+from workcopy import alive  # noqa: E402
 
 THREAD = "11111111-1111-1111-1111-111111111111"
 LEASE = "22222222-2222-2222-2222-222222222222"
 WS = "33333333-3333-3333-3333-333333333333"
+# The claim's span in the task's trace: the thread's id, then a digest of the lease.
+TRACE = "00-11111111111111111111111111111111-3dc30fbac8417f76-01"
 
 
 class FakeMaidan:
     """Answers queue-depth with `ready` and claim-next with a claim or null,
-    and records every call."""
+    and records every call. `checkpoint` is what a read of the thread says."""
 
     def __init__(self, ready: int = 1, claim: bool = True, ack_status: int = 200,
                  drop_releases: int = 0, kind: str | None = None, renew_status: int = 200) -> None:
@@ -38,7 +44,10 @@ class FakeMaidan:
         self.drop_releases = drop_releases
         self.on_ack = lambda: None
         self.on_release = lambda: None
+        self.checkpoint: dict | None = None
         self.calls: list[tuple[str, str, object]] = []
+        # The `traceparent` each path was last called with.
+        self.traces: dict[str, str | None] = {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -49,6 +58,7 @@ class FakeMaidan:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n)) if n else None
                 fake.calls.append((method, self.path, body))
+                fake.traces[self.path] = self.headers.get("traceparent")
                 status = 200
                 if self.path.endswith("/claim/release"):
                     fake.on_release()
@@ -67,6 +77,8 @@ class FakeMaidan:
                     out = {"id": THREAD, "claim_lease_id": LEASE} if fake.claim else None
                     if out is not None and fake.kind:
                         out["attributes"] = {"kind": fake.kind}
+                elif method == "GET" and self.path == f"/threads/{THREAD}":
+                    out = {"id": THREAD} | ({"checkpoint": fake.checkpoint} if fake.checkpoint else {})
                 else:
                     out = {}
                 data = json.dumps(out).encode()
@@ -94,16 +106,43 @@ class FakeMaidan:
 
 class SeatRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        # Outside the checkout (self.tmp), as the runner requires.
-        self.state = Path(tempfile.mkdtemp()) / "state"
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        for var, value in {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}.items():
+            os.environ[var] = value
+            self.addCleanup(os.environ.pop, var, None)
+        # A checkout with a remote, as an operator's is.
+        self.checkout = self.tmp / "checkout"
+        shutil.copytree(self.repositories(), self.tmp, dirs_exist_ok=True)
+        # Outside the checkout, as the runner requires.
+        self.state = Path(tempfile.mkdtemp()).resolve() / "state"
         self.harness_log = self.tmp / "harness.log"
         os.environ["FAKE_HARNESS_LOG"] = str(self.harness_log)
         os.environ["FAKE_HARNESS_SECS"] = "0"
         os.environ["MAIDAN_TOKEN"] = "seat-token"
         for var in ("FAKE_HARNESS_IGNORE_TERM", "FAKE_HARNESS_EXIT", "ANTHROPIC_BASE_URL",
-                    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ZAI_API_KEY"):
+                    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ZAI_API_KEY", "FAKE_HARNESS_SH"):
             os.environ.pop(var, None)
+
+    @staticmethod
+    @functools.cache
+    def repositories() -> Path:
+        """Made once: `origin.git` and a checkout of it."""
+        made = Path(tempfile.mkdtemp()).resolve()
+        subprocess.run(["sh", "-ec", """
+            git init -q --bare -b main origin.git
+            git clone -q origin.git checkout 2>/dev/null
+            cd checkout
+            git config user.name Owner
+            git config user.email owner@example.com
+            git remote set-url origin ../origin.git
+            git checkout -q -B main
+            echo one > app.txt
+            git add app.txt
+            git commit -q -m first
+            git push -q origin main
+            git remote set-head origin main
+        """], cwd=made, check=True)
+        return made
 
     def config(self, maidan: FakeMaidan, **over) -> Path:
         values = {
@@ -116,11 +155,14 @@ class SeatRunnerTest(unittest.TestCase):
             "name": "codex",
             "models": '["example-model"]',
             "writable_roots": f'["{self.tmp / "build-slots"}"]',
+            "stall_secs": 0,
+            "seats": 1,
+            "repo_extra": "",
             **over,
         }
         path = self.tmp / "seats.toml"
         path.write_text(f"""
-seats = 1
+seats = {values['seats']}
 idle_secs = 0
 kill_grace_secs = 1
 [maidan]
@@ -138,14 +180,16 @@ state_dir = "{self.state}"
 [caps]
 capped = "{HERE / 'fake_capped.py'}"
 run_secs = {values['run_secs']}
+stall_secs = {values['stall_secs']}
 [host]
 max_load15 = {values['max_load15']}
 min_free_gb = {values['min_free_gb']}
 [[repos]]
 repo = "acme/api"
-checkout = "{self.tmp}"
+checkout = "{self.checkout}"
 preflight = {values['preflight']}
 writable_roots = {values['writable_roots']}
+{values['repo_extra']}
 """)
         return path
 
@@ -164,7 +208,7 @@ writable_roots = {values['writable_roots']}
         self.addCleanup(maidan.close)
         runner, out = self.runner(maidan, preflight='[["true"], ["false"]]')
         self.assertEqual(runner.run_once(0, runner.cfg.repos[0]), "preflight_failed")
-        self.assertFalse(any("claim" in p for p in maidan.paths()), maidan.calls)
+        self.assertFalse(any("claim-next" in p for p in maidan.paths()), maidan.calls)
         self.assertEqual(self.harness_runs(), [])
         self.assertEqual(len(out.getvalue().splitlines()), 1, "one log line per run")
 
@@ -192,7 +236,7 @@ writable_roots = {values['writable_roots']}
         self.addCleanup(maidan.close)
         runner, _ = self.runner(maidan)
         self.assertEqual(runner.run_once(0, runner.cfg.repos[0]), "no_work")
-        self.assertEqual(maidan.paths(), [f"/workspaces/{WS}/queue-depth?engine=session&repo=acme%2Fapi"])
+        self.assertEqual(maidan.paths(), [f"/workspaces/{WS}/queue-depth?engine=session&repo=acme%2Fapi&claimable_by=me"])
 
     def test_a_busy_host_runs_neither_the_preflight_nor_a_claim(self):
         maidan = FakeMaidan()
@@ -219,7 +263,8 @@ writable_roots = {values['writable_roots']}
         argv = run["argv"]
         self.assertEqual(argv[:3], ["exec", "-m", "example-model"])
         self.assertIn('mcp_servers.maidan.default_tools_approval_mode="approve"', argv)
-        self.assertIn(f'sandbox_workspace_write.writable_roots=["{self.tmp / "build-slots"}"]', argv)
+        self.assertIn("sandbox_workspace_write.writable_roots="
+                      + json.dumps([f"{run['cwd']}/.git", str(self.tmp / "build-slots")]), argv)
         self.assertIn(THREAD, argv[-1])
         self.assertIn(LEASE, argv[-1])
         self.assertNotIn("seat-token", " ".join(argv), "the token is never on the command line")
@@ -438,6 +483,200 @@ writable_roots = {values['writable_roots']}
         with self.assertRaises(seat_runner.ConfigError):
             self.runner(maidan, harness_extra=f'prompts = {{ review = "{self.tmp / "missing.md"}" }}')
 
+    # ------------------------------------------------- copies and endings
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run(["git", "-C", str(self.checkout), *args], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def end(self, maidan: FakeMaidan, sh: str = "", code: int = 0, secs: float = 0, **over) -> dict:
+        """One run whose harness runs `sh` in its copy; the line it logged."""
+        os.environ.update({"FAKE_HARNESS_SH": sh, "FAKE_HARNESS_EXIT": str(code), "FAKE_HARNESS_SECS": str(secs)})
+        runner, out = self.runner(maidan, **over)
+        outcome = runner.run_once(0, runner.cfg.repos[0])
+        line = json.loads(out.getvalue().splitlines()[-1])
+        self.assertEqual(line["outcome"], outcome)
+        self.last = runner
+        return line
+
+    @staticmethod
+    def checkpoints(maidan: FakeMaidan) -> list[dict]:
+        return [b for _, p, b in maidan.calls if p == f"/threads/{THREAD}/claim/checkpoint"]
+
+    WORK = "echo two > app.txt; git -c user.name=a -c user.email=a@b.c commit -qam part; echo three > new.txt"
+
+    def test_two_seats_work_one_repository_at_once_without_sharing_a_file(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        # Each waits for the other to have written, then reads its own file.
+        meet = self.tmp / "meet"
+        meet.mkdir()
+        os.environ["FAKE_HARNESS_SH"] = (
+            f"echo $$ > app.txt; touch {meet}/$$; i=0; "
+            f"while [ $(ls {meet} | wc -l) -lt 2 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done; "
+            f"[ $(cat app.txt) = $$ ] && ls {meet} | wc -l > {self.tmp}/together-$$")
+        code = seat_runner.main(["--config", str(self.config(maidan, seats=2)), "--once"])
+        self.assertEqual(code, 0)
+        one, two = self.harness_runs()
+        self.assertNotEqual(one["cwd"], two["cwd"])
+        together = [p.read_text().strip() for p in self.tmp.glob("together-*")]
+        self.assertEqual(together, ["2", "2"], "both ran at once, and each found its own file as it left it")
+        self.assertEqual((self.checkout / "app.txt").read_text(), "one\n")
+        self.assertEqual(self.git("status", "--porcelain"), "", "the operator's checkout is untouched")
+
+    def test_an_unfinished_run_leaves_a_checkpoint_and_its_work_before_the_release(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        line = self.end(maidan, self.WORK, code=1)
+        self.assertEqual((line["outcome"], line["commits"], line["files"], line["checkpoint"]), ("failed", 1, 1, 200))
+        (note,) = self.checkpoints(maidan)
+        self.assertEqual(note["claim_lease_id"], LEASE)
+        self.assertIn("the harness failed after 1 min. The run left 1 commit and 1 uncommitted file.", note["done"])
+        self.assertIn("not the worker", note["done"])
+        self.assertNotIn(str(self.tmp), json.dumps(note), "no path of this machine")
+        self.assertNotIn("branch", note, "nothing was pushed, so none is named")
+        posts = maidan.paths("POST")
+        self.assertLess(posts.index(f"/threads/{THREAD}/claim/checkpoint"),
+                        posts.index(f"/threads/{THREAD}/claim/release"), "a release ends the claim it is fenced by")
+        self.assertEqual(self.git("show", f"{line['saved']}:new.txt"), "three")
+        self.assertEqual(self.releases(maidan), [{"claim_lease_id": LEASE}])
+        self.assertNotIn("An earlier run", self.harness_runs()[0]["argv"][-1])
+        self.assert_no_run_files()
+
+        # The next run of the task here is given that work, not started on it.
+        self.end(maidan, "git show refs/maidan-seat/earlier:new.txt > ../../../seen; cat app.txt >> ../../../seen")
+        self.assertEqual((self.state / "seen").read_text(), "three\none\n")
+        self.assertIn("What it left is the commit `refs/maidan-seat/earlier`", self.harness_runs()[1]["argv"][-1])
+
+    def test_a_run_with_nothing_to_show_leaves_no_checkpoint(self):
+        # A checkpoint is progress to Maidan, so one here would hide a task
+        # that only ever fails.
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        line = self.end(maidan, code=1)
+        self.assertEqual(line["outcome"], "failed")
+        self.assertEqual(self.checkpoints(maidan), [])
+        self.assertEqual(self.git("for-each-ref", "refs/maidan-seat"), "")
+
+    def test_the_harnesss_own_checkpoint_stands_and_an_earlier_ones_is_carried_on(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        earlier = {"done": "the lexer", "remaining": "the parser", "branch": "wip/lexer", "head_sha": "a" * 40}
+        maidan.checkpoint = {**earlier, "current_claim": True}
+        self.assertEqual(self.end(maidan, self.WORK, code=1)["checkpoint"], "harness")
+        self.assertEqual(self.checkpoints(maidan), [])
+        maidan.checkpoint = {**earlier, "current_claim": False}
+        self.end(maidan, self.WORK, code=1)
+        (note,) = self.checkpoints(maidan)
+        self.assertIn("Before that run: the lexer", note["done"])
+        self.assertEqual({k: note[k] for k in ("remaining", "branch", "head_sha")},
+                         {k: earlier[k] for k in ("remaining", "branch", "head_sha")})
+
+    def test_unfinished_work_is_pushed_only_when_the_repo_asks_for_it(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        self.end(maidan, self.WORK, code=1)
+        self.git("fetch", "-q", "origin")
+        self.assertEqual(self.git("ls-remote", "--heads", "origin").split()[1:], ["refs/heads/main"])
+        self.end(maidan, self.WORK, code=1, repo_extra='push_unfinished = "seat-unfinished/"')
+        note = self.checkpoints(maidan)[-1]
+        self.assertTrue(note["branch"].startswith(f"seat-unfinished/{THREAD[:8]}-"), note)
+        self.assertEqual(self.git("ls-remote", "origin", f"refs/heads/{note['branch']}").split()[0], note["head_sha"])
+        for prefix in ("no-separator", "../up/", "-x/", "a b/"):
+            with self.subTest(prefix), self.assertRaises(seat_runner.ConfigError):
+                self.runner(maidan, repo_extra=f'push_unfinished = "{prefix}"')
+
+    def test_a_task_this_machine_keeps_failing_goes_to_another_seat(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        for _ in range(seat_runner.MAX_UNFINISHED):
+            line = self.end(maidan, "date > new.txt", code=1)
+        plain, last = {"claim_lease_id": LEASE}, {"claim_lease_id": LEASE, "decline": "unworkable"}
+        self.assertEqual(self.releases(maidan), [plain, plain, last])
+        self.assertIn("unfinished runs", line["declined"])
+
+    def test_a_harness_that_makes_no_progress_is_killed_and_not_renewed(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        started = time.monotonic()
+        line = self.end(maidan, "echo two > app.txt", secs=300, stall_secs=1.5, run_secs=300, lease_secs=3600)
+        self.assertEqual((line["outcome"], line["files"], line["checkpoint"]), ("stalled", 1, 200))
+        self.assertLess(time.monotonic() - started, 150, "long before the harness or its cap would end it")
+        self.assertIn("stopped making progress", self.checkpoints(maidan)[0]["done"])
+        (run,) = self.harness_runs()
+        with self.assertRaises(ProcessLookupError):
+            os.kill(run["pid"], 0)
+
+    def test_printing_and_computing_are_both_progress(self):
+        for name, sh in {"prints": "for i in 1 2 3 4 5 6 7 8; do echo $i; sleep 0.5; done",
+                         "computes": "python3 -c 'import time; t=time.time()\nwhile time.time()-t < 4: pass'"}.items():
+            with self.subTest(name):
+                maidan = FakeMaidan()
+                self.addCleanup(maidan.close)
+                self.assertEqual(self.end(maidan, sh, stall_secs=2, run_secs=60)["outcome"], "ran")
+
+    def test_a_spent_quota_releases_until_it_is_back_and_holds_every_seat(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        line = self.end(maidan, self.WORK + "; echo 'ERROR: You’ve hit your usage limit. Try again in 2 hours.'",
+                        code=1)
+        self.assertEqual((line["outcome"], line["checkpoint"]), ("no_capacity", 200))
+        (release,) = self.releases(maidan)
+        self.assertEqual((release["decline"], release["until"]), ("no_capacity", line["until"]))
+        wait = datetime.fromisoformat(line["until"]).timestamp() - time.time()
+        self.assertAlmostEqual(wait, 7200, delta=60)
+        calls = len(maidan.calls)
+        self.assertEqual(self.last.run_once(1, self.last.cfg.repos[0]), "no_capacity")
+        self.assertEqual(len(maidan.calls), calls, "another seat of the runner asks for nothing meanwhile")
+
+    def test_a_quota_that_does_not_say_when_waits_as_long_as_maidan_does(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        line = self.end(maidan, "echo 'Your workspace is out of credits. Add credits to continue.'", code=1)
+        self.assertEqual(self.releases(maidan), [{"claim_lease_id": LEASE, "decline": "no_capacity"}])
+        self.assertAlmostEqual(datetime.fromisoformat(line["until"]).timestamp() - time.time(), 1800, delta=60)
+        self.assertEqual(self.checkpoints(maidan), [])
+
+    def test_a_run_that_worked_on_rate_limits_is_not_out_of_quota(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        line = self.end(maidan, "echo 'Fixed: the client looped on usage limit reached.'")
+        self.assertEqual(line["outcome"], "ran")
+        self.assertEqual(self.releases(maidan), [{"claim_lease_id": LEASE}])
+
+    def test_setup_readies_the_copy_before_the_claim_and_a_failure_claims_nothing(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        (self.checkout / "deps").mkdir()
+        (self.checkout / "deps" / "lib").write_text("lib")
+        (self.checkout / ".git" / "info").mkdir(exist_ok=True)
+        (self.checkout / ".git" / "info" / "exclude").write_text("deps/\n")
+        copy_deps = '[["sh", "-c", "cp -R $SEAT_CHECKOUT/deps . && env > deps/env"]]'
+        line = self.end(maidan, "cat deps/lib && ! grep -q ^MAIDAN_TOKEN= deps/env", repo_extra=f"setup = {copy_deps}")
+        self.assertEqual((line["outcome"], line.get("files")), ("ran", None), "what is ignored is not work")
+        maidan.calls.clear()
+        line = self.end(maidan, repo_extra='setup = [["false"]]')
+        self.assertEqual((line["outcome"], line["detail"]), ("setup_failed", "false exited 1"))
+        line = self.end(maidan, repo_extra='base = "no-such-branch"')
+        self.assertEqual(line["outcome"], "copy_failed")
+        self.assertFalse(any("claim-next" in p for p in maidan.paths()), maidan.calls)
+        self.assertEqual(len(self.harness_runs()), 1)
+        self.assert_no_run_files()
+
+    def test_a_checkout_that_is_not_a_repository_is_refused_at_startup(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        path = self.config(maidan)
+        path.write_text(path.read_text().replace(f'checkout = "{self.checkout}"', f'checkout = "{self.tmp}"'))
+        with self.assertRaisesRegex(seat_runner.ConfigError, "not a git checkout"):
+            seat_runner.load_config(path, dict(os.environ))
+
+    def test_cpu_time_is_read_as_ps_prints_it_on_both_systems(self):
+        for text, secs in {"0:05.59": 5.59, "4:44.67": 284.67, "01:02:03": 3723, "2-00:00:01": 172801,
+                           "-": 0}.items():
+            self.assertAlmostEqual(seat_runner.cpu_seconds(text), secs, msg=text)
+
     # ------------------------------------------------------------ harnesses
 
     GLM = ('provider = "z.ai"\n'
@@ -464,16 +703,37 @@ writable_roots = {values['writable_roots']}
                 self.assertNotIn("seat-token", path.read_text(errors="replace"), path)
 
     def assert_no_run_files(self) -> None:
-        left = list(self.state.iterdir()) if self.state.exists() else []
-        self.assertEqual(left, [], "the run's private directory is gone")
+        left = [p for p in self.state.rglob("*") if p != self.state / "copies"]
+        self.assertEqual(left, [], "the run's private directory and its copy are gone")
 
-    def test_codex_runs_exactly_the_command_it_did_before(self):
+    def test_a_claims_span_id_is_the_one_the_server_gives_it(self):
+        # The same vector as `thread_trace.rs` in maidan-observability.
+        self.assertEqual(
+            seat_runner.claim_trace("01990000-0000-7000-8000-000000000001", "01990000-0000-7000-8000-000000000002"),
+            "00-01990000000070008000000000000001-4fc8061b7b36bcec-01")
+        self.assertIsNone(seat_runner.claim_trace("t", LEASE))
+
+    def test_what_a_run_does_is_traced_under_its_claim(self):
+        maidan = FakeMaidan()
+        self.addCleanup(maidan.close)
+        os.environ["FAKE_HARNESS_SECS"] = "1"
+        runner, _ = self.runner(maidan, lease_secs=1)
+        self.assertEqual(runner.run_once(0, runner.cfg.repos[0]), "ran")
+        (run,) = self.harness_runs()
+        self.assertEqual(run["env"]["TRACEPARENT"], TRACE)
+        claim = f"/threads/{THREAD}/claim"
+        self.assertEqual({p: t for p, t in maidan.traces.items() if p.startswith(claim)},
+                         {f"{claim}/{step}": TRACE for step in ("acknowledge", "renew", "release")})
+        self.assertIsNone(maidan.traces[f"/workspaces/{WS}/threads/claim-next"], "no claim to be under yet")
+
+    def test_codex_runs_in_its_copy_and_may_commit_there(self):
         run = self.run_harness("codex")
         prompt = run["argv"][-1]
         self.assertEqual(run["argv"], [
             "exec", "-m", "example-model", "--sandbox", "workspace-write", "--ephemeral",
             "-c", 'mcp_servers.maidan.default_tools_approval_mode="approve"',
-            "-c", f'sandbox_workspace_write.writable_roots=["{self.tmp / "build-slots"}"]',
+            "-c", "sandbox_workspace_write.writable_roots="
+            + json.dumps([f"{run['cwd']}/.git", str(self.tmp / "build-slots")]),
             prompt,
         ])
         self.assertIn('evidence: {"provider": "openai", "harness": "codex"}', prompt)
@@ -492,6 +752,8 @@ writable_roots = {values['writable_roots']}
             return argv[argv.index(flag) + 1]
 
         self.assertEqual(value("--model"), "claude-sonnet-5")
+        self.assertEqual(value("--output-format"), "stream-json")
+        self.assertIn("--verbose", argv, "which stream-json needs with -p")
         self.assertEqual(value("--permission-mode"), "acceptEdits")
         self.assertEqual(value("--allowedTools"), "mcp__maidan__*")
         self.assertIn("--strict-mcp-config", argv)
@@ -499,7 +761,7 @@ writable_roots = {values['writable_roots']}
         self.assertEqual(argv[-2:], ["--add-dir", str(self.tmp / "build-slots")])
         server = json.loads(value("--mcp-config"))["mcpServers"]["maidan"]
         self.assertEqual((server["type"], server["url"]), ("http", run["maidan_url"] + "/mcp/streamable"))
-        self.assertNotIn("headers", server)
+        self.assertEqual(server["headers"], {"traceparent": TRACE})
         # The helper, run the way Claude Code runs it (a shell, this seat's
         # environment), prints the header from the variable.
         helper = subprocess.run(["sh", "-c", server["headersHelper"]], capture_output=True, text=True,
@@ -528,7 +790,7 @@ writable_roots = {values['writable_roots']}
         self.assertEqual((settings["mode"], settings["dir_mode"]), (0o600, 0o700))
         server = json.loads(settings["text"])["mcpServers"]["maidan"]
         self.assertEqual(server["httpUrl"], run["maidan_url"] + "/mcp/streamable")
-        self.assertEqual(server["headers"], {"Authorization": "Bearer ${MAIDAN_TOKEN}"})
+        self.assertEqual(server["headers"], {"Authorization": "Bearer ${MAIDAN_TOKEN}", "traceparent": TRACE})
         self.assertTrue(server["trust"])
         self.assertEqual(run["env"]["GEMINI_CLI_TRUST_WORKSPACE"], "true")
         self.assertEqual(run["token"], "seat-token", "Gemini expands ${MAIDAN_TOKEN} from its environment")
@@ -610,6 +872,10 @@ writable_roots = {values['writable_roots']}
                 os.kill(run["pid"], signal.SIGKILL)
                 files = self.handed_files(run)
                 self.assertTrue(all(path.exists() for path in files), "a SIGKILLed runner cannot remove them")
+                (record,) = (self.state / "copies").glob("*/run.json")
+                harness = json.loads(record.read_text())["harness_pid"]
+                while alive(harness) and time.monotonic() < deadline:
+                    time.sleep(0.1)  # `capped`, whose command just died
                 maidan.ready = 0
                 self.assertEqual(seat_runner.main(["--config", str(config), "--once"]), 0)
                 for path in files:
@@ -631,7 +897,7 @@ writable_roots = {values['writable_roots']}
         argv = run["argv"]
         self.assertEqual(argv[0:2], ["--prompt", argv[1]])
         self.assertEqual(argv[2:], [
-            "--cwd", str(self.tmp.resolve()), "--mode", "guarded",
+            "--cwd", run["cwd"], "--mode", "guarded",
             "--disallowed-tools", "AskUserQuestion EnterPlanMode ExitPlanMode", "--no-color",
         ])
         self.assertNotIn("--model", argv, "zcode has no model flag; the provider file names it")
@@ -639,8 +905,9 @@ writable_roots = {values['writable_roots']}
         for handed in (files["provider"], files["runtime"]):
             self.assertEqual(handed["mode"], 0o600, handed["path"])
             self.assertEqual(set(handed["dir_modes"]), {0o700}, handed["path"])
-            self.assertFalse(Path(handed["path"]).resolve().is_relative_to(self.tmp.resolve()),
-                             "never in the checkout")
+            for place in (self.checkout, Path(run["cwd"])):
+                self.assertFalse(Path(handed["path"]).resolve().is_relative_to(place),
+                                 "never in the checkout nor the copy")
         provider = json.loads(files["provider"]["text"])["config"]
         rule = provider["providerConfigRules"]["providerRules"][0]["config"]
         self.assertEqual(rule["access"], {"type": "api-key", "apiKey": "zai-key"})
@@ -650,7 +917,7 @@ writable_roots = {values['writable_roots']}
         server = runtime["mcp"]["servers"]["maidan"]
         self.assertTrue(runtime["features"]["mcp"])
         self.assertEqual((server["type"], server["url"]), ("http", maidan.url + "/mcp/streamable"))
-        self.assertEqual(server["headers"], {"Authorization": "Bearer seat-token"},
+        self.assertEqual(server["headers"], {"Authorization": "Bearer seat-token", "traceparent": TRACE},
                          "ZCode expands no variables, so the 0600 file holds it for the run")
         env = run["env"]
         self.assertEqual(Path(env["HOME"]), Path(files["runtime"]["path"]).parents[2])
@@ -689,7 +956,7 @@ writable_roots = {values['writable_roots']}
         path = self.config(maidan, name="zcode", model="glm-5.3", models='["glm-5.3"]',
                            harness_extra=self.ZCODE, writable_roots="[]")
         path.write_text(path.read_text().replace(f'state_dir = "{self.state}"',
-                                                 f'state_dir = "{self.tmp / "zstate"}"'))
+                                                 f'state_dir = "{self.checkout / "zstate"}"'))
         with self.assertRaises(seat_runner.ConfigError, msg="a state_dir inside the checkout"):
             seat_runner.load_config(path, dict(os.environ))
 

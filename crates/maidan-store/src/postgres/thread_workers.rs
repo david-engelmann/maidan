@@ -65,13 +65,13 @@ pub async fn record_in_tx(
 
 /// Judge `member_id`'s plain release of `thread_id`, the claim under
 /// `lease_id` taken at `claimed_at`, on the release's transaction. A hold
-/// with no message of the member's own posted on the thread and no result
-/// stored counts one more empty release in a row and holds the thread back
+/// with no message of the member's own posted on the thread, no checkpoint
+/// written under it and no result stored counts one more empty release in a row and holds the thread back
 /// from the member until `now` plus
 /// [`crate::claim_next::empty_release_backoff_secs`] of that count, unless it
 /// reported usage under the lease and is the first in its row
-/// ([`crate::claim_next::release_hold_secs`]); a message or a result resets
-/// both. A decline, a restart's release and a lapse never come here, so they
+/// ([`crate::claim_next::release_hold_secs`]); a message, a checkpoint or a
+/// result resets both. A decline, a restart's release and a lapse never come here, so they
 /// leave the backoff as it was.
 pub(crate) async fn record_release_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -101,7 +101,10 @@ pub(crate) async fn record_release_in_tx(
                     WHERE m.thread_id = $1 AND m.author_id = $2 AND m.posted_at >= $4)
                 OR EXISTS (
                     SELECT 1 FROM maidan_thread_results r
-                    WHERE r.thread_id = $1 AND r.produced_at >= $4) AS progressed",
+                    WHERE r.thread_id = $1 AND r.produced_at >= $4)
+                OR EXISTS (
+                    SELECT 1 FROM maidan_claim_checkpoints c
+                    WHERE c.thread_id = $1 AND c.lease_id = $3) AS progressed",
     )
     .bind(thread_id.0)
     .bind(member_id.0)
@@ -119,8 +122,9 @@ pub(crate) async fn record_release_in_tx(
         .bind(member_id.0)
         .execute(&mut **tx)
         .await?;
-        return Ok(());
+        return super::failed_claims::clear_in_tx(tx, thread_id).await;
     }
+    super::failed_claims::count_in_tx(tx, thread_id).await?;
     // The release holds the thread's row lock, so no other release of this
     // member's claim can read the same count.
     let previous: i32 = sqlx::query(
