@@ -21,18 +21,17 @@ impl Db {
     async fn age(&self, by: chrono::Duration) {
         let at = chrono::Utc::now() - by;
         const SQL: &str = "UPDATE maidan_slack_accounts SET requested_at = $1";
-        match self {
-            Self::Sqlite(pool) => drop(
-                sqlx::query(SQL)
-                    .bind(at.to_rfc3339())
-                    .execute(pool)
-                    .await
-                    .expect("age"),
-            ),
-            Self::Postgres(pool) => {
-                drop(sqlx::query(SQL).bind(at).execute(pool).await.expect("age"));
+        let aged = match self {
+            Self::Sqlite(pool) => {
+                let set = sqlx::query(SQL).bind(at.to_rfc3339());
+                set.execute(pool).await.map(|done| done.rows_affected())
             }
-        }
+            Self::Postgres(pool) => {
+                let set = sqlx::query(SQL).bind(at);
+                set.execute(pool).await.map(|done| done.rows_affected())
+            }
+        };
+        assert!(aged.expect("age") > 0);
     }
 }
 
