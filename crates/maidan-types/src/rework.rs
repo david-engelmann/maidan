@@ -168,6 +168,9 @@ pub struct Rework {
     pub unattributed: Vec<UnattributedRework>,
 }
 
+/// A model, and the effort it ran at if its reports said.
+type Author<'a> = (&'a str, Option<&'a str>);
+
 /// What one claim's work is charged with.
 #[derive(Default)]
 struct Charged {
@@ -225,7 +228,7 @@ impl Rework {
         }
 
         // The models and efforts each claim's reports name.
-        let mut written: BTreeMap<Uuid, (BTreeSet<(&str, Option<&str>)>, i64)> = BTreeMap::new();
+        let mut written: BTreeMap<Uuid, (BTreeSet<Author<'_>>, i64)> = BTreeMap::new();
         for claim in &rows.claims {
             let (by, usd) = written.entry(claim.claim.0).or_default();
             by.insert((claim.model.as_str(), claim.effort.as_deref()));
