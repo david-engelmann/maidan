@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use maidan_types::{Event, Member, MemberId, MemberKind, NewMember, StoredEvent, WorkspaceId};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -270,4 +270,43 @@ fn row_to_member(row: &sqlx::sqlite::SqliteRow) -> Result<Member, StoreError> {
         updated_at: row.get::<DateTime<Utc>, _>("updated_at"),
         tombstoned_at: row.get::<Option<DateTime<Utc>>, _>("tombstoned_at"),
     })
+}
+
+/// Hold `member_id` out of `claim_next` until `until`. See the Postgres twin.
+pub(crate) async fn hold_for_capacity_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    member_id: MemberId,
+    until: Option<DateTime<Utc>>,
+) -> Result<(), StoreError> {
+    let default = Duration::seconds(maidan_types::NO_CAPACITY_DEFAULT_SECS);
+    sqlx::query(
+        "UPDATE maidan_members SET no_capacity_until = ?2
+         WHERE id = ?1 AND NOT (?3 AND no_capacity_until IS NOT NULL
+                                AND julianday(no_capacity_until) > julianday(?2))",
+    )
+    .bind(member_id.0)
+    .bind(
+        until
+            .unwrap_or_else(|| crate::clock::db_now() + default)
+            .to_rfc3339(),
+    )
+    .bind(until.is_none())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// End `member_id`'s capacity hold. See the Postgres twin.
+pub(crate) async fn end_capacity_hold_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    member_id: MemberId,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE maidan_members SET no_capacity_until = NULL
+         WHERE id = ?1 AND no_capacity_until IS NOT NULL",
+    )
+    .bind(member_id.0)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

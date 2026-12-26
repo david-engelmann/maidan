@@ -445,7 +445,7 @@ pub async fn assign(
     // `append_assignment_event` where the other paths record.
     let mut tx = super::tx::begin_write(pool).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, assignee_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     // A reassignment ends the claim it replaces. Charge it before the write
     // clears the working clock; a free thread charges nothing.
     charge_open_claim_in_tx(&mut tx, thread_id).await?;
@@ -581,7 +581,7 @@ pub async fn assign_with_event(
 ) -> Result<(Thread, StoredEvent), StoreError> {
     let mut tx = super::tx::begin_write(pool).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, assignee_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let previous = sqlx::query(
         "SELECT assignee_id FROM maidan_threads WHERE id = ? AND tombstoned_at IS NULL",
     )
@@ -710,6 +710,7 @@ async fn end_lapsed_claim_in_tx(
     work_started_at: Option<DateTime<Utc>>,
 ) -> Result<StoredEvent, StoreError> {
     super::status::clear_departed_in_tx(tx, thread.id, holder).await?;
+    super::failed_claims::count_in_tx(tx, thread.id).await?;
     let worked = work_started_at.map(|started| (deadline - started).num_seconds().max(0));
     let charged = budget::charge_wall_in_tx(tx, thread.id, worked).await?;
     match charged.and_then(|b| b.exceeded(None).map(|reason| (b, reason))) {
@@ -866,7 +867,7 @@ pub async fn claim(
     let mut tx = super::tx::begin_write(pool).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let stamped = crate::clock::db_now().to_rfc3339();
     let row = sqlx::query(&format!(
         "UPDATE maidan_threads SET assignee_id = ?, assignment_expires_at = NULL, claim_lease_id = ?, work_started_at = NULL, updated_at = ?, claimed_at = ?
@@ -889,6 +890,7 @@ pub async fn claim(
             // Returning drops `tx`, rolling the claim back.
             super::task_fingerprints::refuse_duplicate_claim_on(&mut tx, thread_id).await?;
             thread_workers::record_in_tx(&mut tx, thread_id, member_id).await?;
+            super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
             tx.commit().await?;
             Ok(ThreadClaimResult {
                 thread: row_to_thread(&row)?,
@@ -918,7 +920,7 @@ pub async fn claim_with_event(
     let mut tx = super::tx::begin_write(pool).await?;
     refuse_ended_claim_in_tx(&mut tx, thread_id).await?;
     super::review_family::refuse_same_family_in_tx(&mut tx, thread_id, member_id).await?;
-    super::reviews::refuse_round_cap_claim(&mut tx, thread_id).await?;
+    super::reviews::refuse_held_claim(&mut tx, thread_id).await?;
     let lease = ClaimLeaseId::new();
     let stamped = crate::clock::db_now().to_rfc3339();
     let row = sqlx::query(&format!(
@@ -941,6 +943,7 @@ pub async fn claim_with_event(
             // lock it holds, so a concurrent release cannot open a gap (#1580).
             // Returning drops `tx`, rolling the claim back.
             super::task_fingerprints::refuse_duplicate_claim_on(&mut tx, thread_id).await?;
+            super::members::end_capacity_hold_in_tx(&mut tx, member_id).await?;
             let thread = row_to_thread(&row)?;
             let stored = append_assignment_event(&mut tx, &thread, member_id, None, None).await?;
             tx.commit().await?;
@@ -1487,6 +1490,7 @@ pub async fn report_stalled_claims(
             work_started_at: candidate.get("work_started_at"),
             holder_posted_at: candidate.get("holder_posted_at"),
             holder_declared_at: candidate.get("holder_declared_at"),
+            holder_checkpoint_at: candidate.get("holder_checkpoint_at"),
             holder_status: candidate.get("holder_status"),
         };
         if !seen.is_due(reason, cutoff) {
@@ -1707,11 +1711,24 @@ async fn release_with_event_in_tx(
         None => release_plain_in_tx(tx, thread_id, member_id, lease_id, lease_clock).await?,
     };
     // In the release's transaction and after its fence, so only the holder
-    // of the live lease records a decline, and only with its release.
-    if let Some(decline) = decline {
-        super::review_family::record_decline_in_tx(tx, thread_id, member_id, decline).await?;
+    // of the live lease records a decline, and only with its release. A
+    // member out of capacity said nothing about this thread, so it is kept on
+    // the member, and the thread is its to take again once it is back.
+    match decline {
+        Some(ClaimDecline::NoCapacity { until }) => {
+            super::members::hold_for_capacity_in_tx(tx, member_id, until).await?;
+        }
+        Some(decline) => {
+            super::review_family::record_decline_in_tx(tx, thread_id, member_id, decline).await?;
+            // A review its author's own family may not do says nothing about
+            // the task; one nobody could work does.
+            if decline == ClaimDecline::Unworkable {
+                super::failed_claims::count_in_tx(tx, thread_id).await?;
+            }
+        }
+        None => {}
     }
-    let note = decline.map(|decline| decline.note().to_owned());
+    let note = decline.map(ClaimDecline::note);
     let stored = append_assignment_event(tx, &thread, member_id, Some(member_id), note).await?;
     Ok((thread, stored))
 }
@@ -2148,6 +2165,7 @@ fn row_to_board_thread(row: &sqlx::sqlite::SqliteRow) -> Result<Thread, StoreErr
         &mut thread,
         row.get("holder_posted_at"),
         row.get("holder_declared_at"),
+        row.get("holder_checkpoint_at"),
     );
     Ok(thread)
 }
@@ -2197,6 +2215,7 @@ pub(super) fn row_to_thread(row: &sqlx::sqlite::SqliteRow) -> Result<Thread, Sto
         last_progress_at: None,
         stalled: false,
         human_wait: None,
+        checkpoint: None,
         notices: Vec::new(),
         plan_state: None,
         withheld: None,

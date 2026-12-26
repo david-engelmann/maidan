@@ -316,6 +316,7 @@ def write_flow():
     claim = step("claim_next_thread", {"channel_id": work}, wk) or {}
     claimed, lease = claim.get("id"), claim.get("claim_lease_id")
     step("acknowledge_claim", {"thread_id": claimed, "claim_lease_id": lease}, wk)
+    step("checkpoint_claim", {"thread_id": claimed, "claim_lease_id": lease, "next_step": "sweep on"}, wk)
     step("renew_claim", {"thread_id": claimed, "claim_lease_id": lease, "lease_secs": 600}, wk)
     step("declare_status", {"thread_id": claimed, "status": "working", "note": "sweep"}, wk)
     step("set_thread_footprint", {"thread_id": claimed, "repo": "o/r", "mode": "shared"}, wk)

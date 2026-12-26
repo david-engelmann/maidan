@@ -831,6 +831,10 @@ pub fn router(state: AppState) -> Router {
             "/threads/{id}/claim/acknowledge",
             post(routes::acknowledge_claim),
         )
+        .route(
+            "/threads/{id}/claim/checkpoint",
+            post(routes::checkpoint_claim),
+        )
         .route("/threads/{id}/claim/release", post(routes::release_claim))
         .route(
             "/threads/{id}/close-abandoned",

@@ -8,6 +8,7 @@
 
 pub mod cancel;
 pub mod change_metrics;
+pub mod claim_checkpoint;
 pub mod claim_release;
 pub mod connection;
 pub mod content_seal;
@@ -21,6 +22,7 @@ pub mod events;
 pub mod evidence_record;
 pub mod evidence_timeline;
 pub mod explorer;
+pub mod failed_claims;
 pub mod fleet_profile;
 pub mod footprint;
 pub mod freeze;
@@ -66,6 +68,7 @@ pub mod workspace_invite;
 
 pub use cancel::*;
 pub use change_metrics::*;
+pub use claim_checkpoint::*;
 pub use claim_release::*;
 pub use connection::*;
 pub use content_seal::*;
@@ -79,6 +82,7 @@ pub use events::*;
 pub use evidence_record::*;
 pub use evidence_timeline::*;
 pub use explorer::*;
+pub use failed_claims::*;
 pub use fleet_profile::*;
 pub use footprint::*;
 pub use freeze::*;

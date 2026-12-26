@@ -105,6 +105,9 @@ async fn build_live(
         .list_thread_notices(thread_id, maidan_types::THREAD_NOTICE_LIMIT)
         .await?;
     thread.ci = store.list_thread_pull_ci(thread_id).await?;
+    // Also the live pack only: a checkpoint replaces the last, so an earlier
+    // one is gone.
+    thread.checkpoint = store.get_claim_checkpoint(thread_id).await?;
     let channel = store.get_channel(thread.channel_id).await?;
     let workspace_id = channel.workspace_id;
     let page = store

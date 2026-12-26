@@ -34,6 +34,22 @@ pub fn check_lease_secs(secs: i64) -> Result<i64, InvalidLease> {
     }
 }
 
+/// The checkpoint an earlier holder left on a task just claimed, for the claim
+/// answer. Best effort: the claim has already happened, and losing its answer
+/// to a failed read would strand the lease.
+pub async fn last_checkpoint(
+    store: &dyn maidan_store::Store,
+    thread_id: maidan_types::ThreadId,
+) -> Option<maidan_types::ClaimCheckpoint> {
+    match store.get_claim_checkpoint(thread_id).await {
+        Ok(checkpoint) => checkpoint,
+        Err(err) => {
+            tracing::warn!(thread_id = %thread_id.0, error = %err, "claim: checkpoint not read");
+            None
+        }
+    }
+}
+
 /// The server's claim-lease policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimLeasePolicy {

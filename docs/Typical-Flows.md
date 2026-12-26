@@ -62,7 +62,9 @@ details. `follow_thread` subscribes to its notifications, and
    from an earlier review that sent it back.
 4. **Work.** Post progress with `post_message`. Renew the lease with
    `renew_claim` about every third of its length. Renewing is not progress;
-   a message is.
+   a message is. After each piece worth keeping, push it and leave a
+   `checkpoint_claim`; if the claim answer carried a `checkpoint`, start from
+   it.
 5. **Result.** `set_thread_result` with the `claim_lease_id` and a JSON result.
    Link evidence files with `link_thread_artifact`.
 6. **Hand to review.** `transition_thread` with `action: "start_review"`.
