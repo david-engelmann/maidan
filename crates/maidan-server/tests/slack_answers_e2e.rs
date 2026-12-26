@@ -182,13 +182,13 @@ impl World {
         }
     }
 
-    fn account(&self, who: &Caller) -> String {
+    fn link_url(&self, who: &Caller) -> String {
         format!("{}/members/{}/slack-account", self.base, who.member_id.0)
     }
 
     async fn ask_to_link(&self, by: &Caller, of: &Caller, slack: &str) -> StatusCode {
         by.client()
-            .put(self.account(of))
+            .put(self.link_url(of))
             .json(&json!({ "slack_user_id": slack }))
             .send()
             .await
@@ -197,7 +197,7 @@ impl World {
     }
 
     async fn confirmed(&self, who: &Caller) -> Option<bool> {
-        let res = who.client().get(self.account(who)).send().await.unwrap();
+        let res = who.client().get(self.link_url(who)).send().await.unwrap();
         (res.status() == StatusCode::OK)
             .then_some(res)?
             .json::<Value>()
@@ -497,9 +497,9 @@ async fn only_a_person_links_an_account_and_only_their_own() {
     assert_eq!(w.slack.sent(), 1);
     assert_eq!(w.confirmed(&w.person).await, Some(true));
 
-    let read = w.other.client().get(w.account(&w.person)).send().await;
+    let read = w.other.client().get(w.link_url(&w.person)).send().await;
     assert_eq!(read.unwrap().status(), forbidden);
-    let gone = w.person.client().delete(w.account(&w.person)).send().await;
+    let gone = w.person.client().delete(w.link_url(&w.person)).send().await;
     assert_eq!(gone.unwrap().status(), StatusCode::NO_CONTENT);
     assert_eq!(w.confirmed(&w.person).await, None);
 }

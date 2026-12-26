@@ -95,7 +95,10 @@ async fn run_suite(store: &dyn Store, db: &Db) {
         slack_user_id: "U2".into(),
     };
     let soon = store.request_slack_account(home, ada, soon).await;
-    assert!(matches!(soon, Err(StoreError::Conflict(_))), "{soon:?}");
+    assert!(
+        matches!(soon, Err(StoreError::Conflict(_))),
+        "within a minute"
+    );
 
     // Only the account that was asked, only on a route that serves the
     // workspace, and only for the request it was sent.
