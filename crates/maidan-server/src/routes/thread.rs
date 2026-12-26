@@ -415,6 +415,7 @@ pub async fn get_thread(
         .await?;
     thread.ci = state.store.list_thread_pull_ci(ThreadId(id)).await?;
     thread.plan_state = state.store.get_plan_state(ThreadId(id)).await?;
+    thread.checkpoint = state.store.get_claim_checkpoint(ThreadId(id)).await?;
     thread.withheld =
         crate::routes::task_fingerprint::withheld_as_duplicate(&state, &auth, &thread).await?;
     crate::stall::mark(std::iter::once(&mut thread), state.stall_threshold);
@@ -1365,13 +1366,15 @@ pub async fn claim_thread(
             )));
         }
     }
-    let (result, stored) = state
+    let (mut result, stored) = state
         .store
         .claim_thread_with_event(thread_id, member_id)
         .await?;
     if let Some(stored) = stored {
         super::publish_stored(&state, stored).await;
     }
+    result.thread.checkpoint =
+        maidan_mcp::claim_lease::last_checkpoint(state.store.as_ref(), thread_id).await;
     Ok(Json(result))
 }
 
@@ -2006,6 +2009,8 @@ async fn publish_claim(
             None
         }
     };
+    claimed.thread.checkpoint =
+        maidan_mcp::claim_lease::last_checkpoint(state.store.as_ref(), thread_id).await;
     Ok(Some(claimed))
 }
 
@@ -2066,6 +2071,41 @@ pub async fn acknowledge_claim(
         None,
     );
     Ok(Json(thread))
+}
+
+/// Leave a checkpoint: where the work stands, for whoever holds the task next.
+/// The newest replaces the last, and it outlives the claim. `409 claim-lost`
+/// if the caller isn't the holder, the token is stale or the lease expired, as
+/// `renew_claim` answers.
+pub async fn checkpoint_claim(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ApiPath(id): ApiPath<uuid::Uuid>,
+    ApiJson(body): ApiJson<CheckpointClaim>,
+) -> ApiResult<Json<maidan_types::ClaimCheckpoint>> {
+    cap(&auth, THREAD_TRANSITION)?;
+    let thread_id = ThreadId(id);
+    maidan_auth::ensure_thread_access(state.store.as_ref(), &auth, thread_id).await?;
+    let checkpoint = maidan_types::NewClaimCheckpoint {
+        done: body.done,
+        remaining: body.remaining,
+        next_step: body.next_step,
+        branch: body.branch,
+        head_sha: body.head_sha,
+    }
+    .checked()
+    .map_err(ApiError::BadRequest)?;
+    Ok(Json(
+        state
+            .store
+            .write_claim_checkpoint(
+                thread_id,
+                auth.member_id(),
+                ClaimLeaseId(body.claim_lease_id),
+                checkpoint,
+            )
+            .await?,
+    ))
 }
 
 /// Release a claim (graceful handoff): the current holder returns the thread to

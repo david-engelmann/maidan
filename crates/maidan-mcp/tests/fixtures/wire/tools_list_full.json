@@ -2624,6 +2624,59 @@
     },
     {
       "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Checkpoint claim"
+      },
+      "description": "Leave a note of where the work on a claimed thread stands, for whoever holds it next. The next claim answer, get_thread and get_thread_context carry it as checkpoint, marked as your own words and not evidence, so a worker that takes over after your lease lapses starts from it and not from nothing. Push your commits first, then call this with the branch and head_sha: after each piece of work that would be costly to redo, and before a release_claim that hands unfinished work on. Send the whole checkpoint each time: it replaces the last one, and a field you leave out is empty. At least one field must say something. Only the assignee holding the matching fencing token may write one. It does not renew the lease (renew_claim) or say what you are doing now (declare_status), and it posts no message. Put no secrets in it: everyone who can read the thread reads it.",
+      "inputSchema": {
+        "properties": {
+          "branch": {
+            "description": "the branch the work so far is pushed to: letters, digits, '.', '_', '/' and '-'",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "claim_lease_id": {
+            "description": "the fencing token from the claim response's thread.claim_lease_id",
+            "format": "uuid",
+            "type": "string"
+          },
+          "done": {
+            "description": "what is finished",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "head_sha": {
+            "description": "the last commit pushed, as a full 40- or 64-character SHA",
+            "type": "string"
+          },
+          "next_step": {
+            "description": "the first thing the next worker should do",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "remaining": {
+            "description": "what is still to do",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "thread_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "claim_lease_id"
+        ],
+        "type": "object"
+      },
+      "name": "checkpoint_claim"
+    },
+    {
+      "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false,

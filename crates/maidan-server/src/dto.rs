@@ -286,6 +286,35 @@ pub struct AcknowledgeClaim {
     pub claim_lease_id: uuid::Uuid,
 }
 
+/// Leave a note of where the work stands for whoever holds the task next. The
+/// current holder presents its fencing token. Send the whole checkpoint each
+/// time: it replaces the last one, and a field left out is empty.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckpointClaim {
+    pub claim_lease_id: uuid::Uuid,
+    /// What is finished, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub done: Option<String>,
+    /// What is still to do, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub remaining: Option<String>,
+    /// The first thing to do next, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub next_step: Option<String>,
+    /// The branch the work so far is pushed to: letters, digits, `.`, `_`, `/`
+    /// and `-`.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub branch: Option<String>,
+    /// The last commit pushed, as a full 40- or 64-character SHA.
+    #[serde(default)]
+    pub head_sha: Option<String>,
+}
+
 /// Release a claim (graceful handoff): the current holder returns the thread to
 /// the queue by presenting its fencing token. `decline` says why the holder
 /// will not work it; there is no free text, so nothing here can carry the

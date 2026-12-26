@@ -82,6 +82,7 @@
     "claim_next_workspace_thread",
     "renew_claim",
     "acknowledge_claim",
+    "checkpoint_claim",
     "release_claim",
     "release_own_claims",
     "set_thread_attributes",

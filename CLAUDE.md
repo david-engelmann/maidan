@@ -361,7 +361,8 @@ The long version is in [`docs/Operations.md`](docs/Operations.md).
   at one mock host in one pass sees them deferred, not sent; give it its own
   `state.retry_budget` on a `ManualClock`.
 - **An empty release backs the claimer off.** A plain `release_claim` whose
-  hold had no message of the member's own and no result keeps `claim_next`
+  hold had no message of the member's own, no checkpoint and no result keeps
+  `claim_next`
   from handing that thread back to that member for 5 minutes
   (`claim_next::backed_off`); a usage report that shows work spares only
   the first such release in a row (a report of all zeros spares nothing). A test that releases and then expects the same member to

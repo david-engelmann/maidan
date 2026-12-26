@@ -37,9 +37,9 @@
 //! A thread is not handed back to a member whose last plain release of it was
 //! empty ([`backed_off`]) until that release's hold runs out: a claimant that
 //! cannot work (its provider has no balance, say) and lets go without a
-//! message of its own or a result is otherwise handed the same thread at once,
-//! since the oldest work comes first and [`warm_for`] breaks ties toward the
-//! last holder. The hold doubles with each empty release in a row, from
+//! message of its own, a checkpoint or a result is otherwise handed the same
+//! thread at once, since the oldest work comes first and [`warm_for`] breaks
+//! ties toward the last holder. The hold doubles with each empty release in a row, from
 //! [`EMPTY_RELEASE_BACKOFF_SECS`] to [`EMPTY_RELEASE_BACKOFF_MAX_SECS`]; every
 //! other member is handed the thread meanwhile, and unlike a decline it
 //! expires, since a plain release may be transient. A usage report under the
@@ -393,9 +393,9 @@ pub(crate) fn empty_release_backoff_secs(empty_releases: i64) -> i64 {
 }
 
 /// The hold, in seconds, after the `empty_releases`-th release in a row whose
-/// hold showed no message of the member's own and no result; `used` when the
-/// member reported usage under that claim that shows work (tokens, turns or
-/// cost: a report of nothing is no usage). Usage takes one step off, so the
+/// hold showed no message of the member's own, no checkpoint and no result;
+/// `used` when the member reported usage under that claim that shows work
+/// (tokens, turns or cost: a report of nothing is no usage). Usage takes one step off, so the
 /// first such release in a row that reported usage holds nothing (a run that
 /// was stopped part way picks its thread up again), and the second holds as
 /// a first empty release does. `None` holds nothing.
@@ -410,10 +410,9 @@ pub(crate) fn release_hold_secs(empty_releases: i64, used: bool) -> Option<i64> 
 
 /// True when `member`'s last plain release of `cand` was empty and its hold
 /// has not run out at `clock`. An empty release is a plain `release_claim`
-/// (no decline) in whose hold the member posted no message of its own and
-/// stored no result; the release path sets `reclaim_after`
-/// ([`release_hold_secs`]) and a release that showed a message or a result
-/// clears it. A restart's release of every claim, a lapse, and a decline
+/// (no decline) in whose hold the member posted no message of its own, left no
+/// checkpoint and stored no result; the release path sets `reclaim_after`
+/// ([`release_hold_secs`]) and a release that showed one of them clears it. A restart's release of every claim, a lapse, and a decline
 /// leave it as it was. Only `claim_next` reads
 /// it, and a queue count read for that member as its claimer: everyone else
 /// is still handed the thread, and a direct claim or assign is the caller's

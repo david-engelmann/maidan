@@ -52,8 +52,10 @@ export type ChannelId = string;
 export type ChannelMember = { channel_id: ChannelId; created_at: string; member_id: MemberId; role: ChannelMemberRole; };
 export type ChannelMemberRole = "member" | "admin";
 export type ChannelOccupancy = { blocked: number; claimed: number; open: number; queued: number; working: number; };
+export type CheckpointClaim = { branch?: string | null; claim_lease_id: string; done?: string | null; head_sha?: string | null; next_step?: string | null; remaining?: string | null; };
 export type ChildThreadSummary = { message_count: number; thread: Thread; };
 export type CiStatus = "pending" | "success" | "failure" | "unreadable";
+export type ClaimCheckpoint = { branch?: string | null; current_claim: boolean; done?: string | null; head_sha?: string | null; next_step?: string | null; provenance: string; remaining?: string | null; written_at: string; written_by: MemberId; };
 export type ClaimedThread = Thread & { pin: StrongRef; };
 export type ClaimLeaseId = string;
 export type ClaimNextThread = { engine?: null | TaskEngine; kind?: null | TaskKind; lane?: null | TaskLane; lease_secs?: number | null; repo?: string | null; };
@@ -71,7 +73,7 @@ export type ConnectionSource = "workspace" | "instance";
 export type ConnectionSurface = "github" | "slack" | "linear";
 export type ContentBlock = { text: string; type: "text"; } | { code: string; language?: string | null; type: "code"; } | { id: string; input: unknown; name: string; type: "tool_use"; } | { content: string; is_error?: boolean; tool_use_id: string; type: "tool_result"; } | { mime_type?: string | null; title?: string | null; type: "resource_link"; uri: string; };
 export type ContextPrefix = { accepted_decisions?: AcceptedDecision[]; artifacts: Artifact[]; change_requests?: ThreadReview[]; channel_id: ChannelId; glossary?: GlossaryTerm[]; message_edits: MessageEditView[]; messages: Message[]; parent_grounding?: null | ParentGrounding; references: Reference[]; thread: ThreadBrief; thread_id: ThreadId; transitions: ThreadTransition[]; workspace_id: WorkspaceId; };
-export type ContextTail = { as_of?: number | null; assignee_id?: null | MemberId; assignment_expires_at?: string | null; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; elision?: null | PackElision; next_message_cursor?: string | null; notices?: ThreadNotice[]; prefix_bytes: number; prefix_sha256: string; state: ThreadState; updated_at: string; work_started_at?: string | null; };
+export type ContextTail = { as_of?: number | null; assignee_id?: null | MemberId; assignment_expires_at?: string | null; checkpoint?: null | ClaimCheckpoint; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; elision?: null | PackElision; next_message_cursor?: string | null; notices?: ThreadNotice[]; prefix_bytes: number; prefix_sha256: string; state: ThreadState; updated_at: string; work_started_at?: string | null; };
 export type CreateAgent = { display_name?: string | null; expires_at?: string | null; handle: string; label?: string | null; };
 export type CreateChannel = { name: string; private?: boolean; topic?: string | null; };
 export type CreatedAgentResponse = { member: Member; token: MintApiTokenResponse; };
@@ -420,7 +422,7 @@ export type TaskSchedule = { active: boolean; channel_id: ChannelId; created_at:
 export type TaskScheduleId = string;
 export type TaskSize = "S" | "M" | "L";
 export type TaskTier = "A" | "B";
-export type Thread = { assignee_id?: null | MemberId; assignment_expires_at?: string | null; attributes?: null | TaskAttributes; block?: null | ThreadBlock; channel_id: ChannelId; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; closed_without_review?: boolean; created_at: string; created_by?: null | MemberId; description?: string | null; human_wait?: null | HumanWait; id: ThreadId; last_progress_at?: string | null; notices?: ThreadNotice[]; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; plan_state?: null | PlanState; stalled?: boolean; state: ThreadState; status?: null | ThreadStatusDeclaration; title?: string | null; tombstoned_at?: string | null; updated_at: string; withheld?: null | ThreadWithheld; work_started_at?: string | null; };
+export type Thread = { assignee_id?: null | MemberId; assignment_expires_at?: string | null; attributes?: null | TaskAttributes; block?: null | ThreadBlock; channel_id: ChannelId; checkpoint?: null | ClaimCheckpoint; ci?: PullCi[]; claim_lease_id?: null | ClaimLeaseId; closed_without_review?: boolean; created_at: string; created_by?: null | MemberId; description?: string | null; human_wait?: null | HumanWait; id: ThreadId; last_progress_at?: string | null; notices?: ThreadNotice[]; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; plan_state?: null | PlanState; stalled?: boolean; state: ThreadState; status?: null | ThreadStatusDeclaration; title?: string | null; tombstoned_at?: string | null; updated_at: string; withheld?: null | ThreadWithheld; work_started_at?: string | null; };
 export type ThreadArtifact = { linked_at: string; linked_by: MemberId; sha256: string; thread_id: ThreadId; };
 export type ThreadBlock = { note?: string | null; reason: BlockedReason; set_at: string; set_by: MemberId; thread_id: ThreadId; };
 export type ThreadBrief = { attributes?: null | TaskAttributes; created_at: string; owner_id?: null | MemberId; parent_thread_id?: null | ThreadId; required_skills?: string[]; title?: string | null; };
@@ -849,6 +851,7 @@ export type ApiRoute =
   | "POST /threads/{id}/assignee/claim"
   | "POST /threads/{id}/cancel"
   | "POST /threads/{id}/claim/acknowledge"
+  | "POST /threads/{id}/claim/checkpoint"
   | "POST /threads/{id}/claim/release"
   | "POST /threads/{id}/claim/renew"
   | "POST /threads/{id}/close-abandoned"

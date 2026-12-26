@@ -210,6 +210,25 @@ class ThreadWithheld(Model):
 
 
 @dataclass(kw_only=True)
+class ClaimCheckpoint(Model):
+    """Where the work on a task stands, in its last writer's own words."""
+
+    written_by: str
+    written_at: str
+    #: Whether the claim it was written under holds the task now.
+    current_claim: bool
+    #: How far to trust it: nothing has checked these words.
+    provenance: str
+    done: Optional[str] = None
+    remaining: Optional[str] = None
+    next_step: Optional[str] = None
+    #: The branch the work so far is pushed to.
+    branch: Optional[str] = None
+    #: The last commit pushed, as a full SHA.
+    head_sha: Optional[str] = None
+
+
+@dataclass(kw_only=True)
 class TaskAttributes(Model):
     """What kind of work a task is and who it is routed to."""
 
@@ -281,6 +300,9 @@ class Thread(Model):
     stalled: Optional[bool] = None
     #: A wait on a person, when there is one.
     human_wait: Optional[Dict[str, Any]] = None
+    #: Where the work stands, as the last holder that wrote a checkpoint left
+    #: it (a single-thread read, a claim answer and the context pack).
+    checkpoint: Optional[ClaimCheckpoint] = None
 
 
 @dataclass(kw_only=True)
@@ -529,6 +551,8 @@ class ThreadContext(Model):
     parent_grounding: Optional[ParentGrounding] = None
     as_of: Optional[int] = None
     next_message_cursor: Optional[str] = None
+    #: What the last holder that wrote a checkpoint left for the next one.
+    checkpoint: Optional[ClaimCheckpoint] = None
 
 
 @dataclass(kw_only=True)

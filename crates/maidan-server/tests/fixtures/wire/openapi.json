@@ -1579,6 +1579,59 @@
         ],
         "type": "object"
       },
+      "CheckpointClaim": {
+        "additionalProperties": false,
+        "description": "Leave a note of where the work stands for whoever holds the task next. The\ncurrent holder presents its fencing token. Send the whole checkpoint each\ntime: it replaces the last one, and a field left out is empty.",
+        "properties": {
+          "branch": {
+            "description": "The branch the work so far is pushed to: letters, digits, `.`, `_`, `/`\nand `-`.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim_lease_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "done": {
+            "description": "What is finished, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "description": "The last commit pushed, as a full 40- or 64-character SHA.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_step": {
+            "description": "The first thing to do next, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remaining": {
+            "description": "What is still to do, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "claim_lease_id"
+        ],
+        "type": "object"
+      },
       "ChildThreadSummary": {
         "description": "A child thread collapsed under its parent: the child thread plus a live\ncount of its (non-tombstoned) messages, so a threaded view can show \"N\nreplies\" without loading each child's messages.",
         "properties": {
@@ -1605,6 +1658,68 @@
           "unreadable"
         ],
         "type": "string"
+      },
+      "ClaimCheckpoint": {
+        "description": "Where the work on a task stands, as its last writer left it.",
+        "properties": {
+          "branch": {
+            "description": "The branch the work so far is pushed to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_claim": {
+            "description": "Whether the claim it was written under is the one that holds the task\nnow. `false` means an earlier claim left it.",
+            "type": "boolean"
+          },
+          "done": {
+            "description": "What is finished.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "description": "The last commit pushed, as a full SHA.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_step": {
+            "description": "The first thing to do next.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "description": "How far to trust it, always [`CHECKPOINT_PROVENANCE`].",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "What is still to do.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/MemberId"
+          }
+        },
+        "required": [
+          "written_by",
+          "written_at",
+          "current_claim",
+          "provenance"
+        ],
+        "type": "object"
       },
       "ClaimLeaseId": {
         "format": "uuid",
@@ -2222,6 +2337,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "checkpoint": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimCheckpoint",
+                "description": "Where the work stands, as the last claim holder that wrote a checkpoint\nleft it: its own words, not evidence. In the tail because each one\nreplaces the last. Absent from an as-of pack, which could only show\ntoday's."
+              }
             ]
           },
           "ci": {
@@ -11830,6 +11956,17 @@
           },
           "channel_id": {
             "$ref": "#/components/schemas/ChannelId"
+          },
+          "checkpoint": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimCheckpoint",
+                "description": "Where the work stands, as the last claim holder that wrote a\ncheckpoint left it (`checkpoint_claim`): its own words, not evidence.\nRead by a single-thread read, a claim answer and the live context\npack; absent on the list reads and when nobody wrote one."
+              }
+            ]
           },
           "ci": {
             "description": "Where the checks stand on each pull request tracked on the thread, as\nthe change sweep last read them while it was open. Read by a single-thread\nread; empty on the list reads.",
@@ -27365,6 +27502,102 @@
           }
         ],
         "summary": "Acknowledge a claim",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/threads/{id}/claim/checkpoint": {
+      "post": {
+        "description": "A short note of where the work stands, for whoever holds the task next. The\nnext claim answer, the thread read and the context pack carry it as\n`checkpoint`, marked as the writer's own words and not evidence. Send the\nwhole checkpoint each time: it replaces the last one. It outlives the\nclaim, so work a lapsed lease would have lost can be picked up. Only the\nholder of the live lease writes one; any other caller gets 409\n`claim-lost`, as for a renewal. At least one field must say something.",
+        "operationId": "checkpoint_claim",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckpointClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCheckpoint"
+                }
+              }
+            },
+            "description": "The checkpoint as stored (current holder with the matching fencing token)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Leave a checkpoint on a claim",
         "tags": [
           "threads"
         ]

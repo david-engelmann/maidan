@@ -3783,6 +3783,31 @@ macro_rules! store_delegations {
                 .await
             }
 
+            async fn write_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+                member_id: MemberId,
+                lease_id: ClaimLeaseId,
+                checkpoint: maidan_types::NewClaimCheckpoint,
+            ) -> Result<maidan_types::ClaimCheckpoint, StoreError> {
+                claim_checkpoints::write(
+                    self.pool(),
+                    &self.claim_grace,
+                    thread_id,
+                    member_id,
+                    lease_id,
+                    checkpoint,
+                )
+                .await
+            }
+
+            async fn get_claim_checkpoint(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError> {
+                claim_checkpoints::get(self.read_pool(), thread_id).await
+            }
+
             async fn release_claim(
                 &self,
                 thread_id: ThreadId,

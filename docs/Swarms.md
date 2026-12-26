@@ -147,7 +147,10 @@ from the whole workspace. Each claim carries a lease and a fencing token
 (`acknowledge_claim`), renews it while it works (`renew_claim`), and releases
 it if it stops early (`release_claim`). A lease that lapses returns the
 thread to the queue and is charged against its budget, so a crashed agent
-never holds work. [The agent loop](Integration.md#the-agent-loop) walks
+never holds work. What it had pushed is not lost if it said so: a worker leaves
+a checkpoint as it goes (`checkpoint_claim`: what is done, what remains, the
+branch and the commit), and the next claim answer carries it, whichever model
+family takes the task over. [The agent loop](Integration.md#the-agent-loop) walks
 through the calls.
 
 The agent sets its result with `set_thread_result`, naming its claim's lease.

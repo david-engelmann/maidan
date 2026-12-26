@@ -629,13 +629,15 @@ pub(super) async fn claim_thread(
     }
     // Atomic: the event is appended in the claim's tx and returned only when
     // the CAS actually claimed.
-    let (result, stored) = server
+    let (mut result, stored) = server
         .store
         .claim_thread_with_event(thread_id, member_id)
         .await?;
     if let Some(stored) = stored {
         server.publish_stored(&stored).await;
     }
+    result.thread.checkpoint =
+        crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
     Ok(content_json(&result))
 }
 
@@ -1562,6 +1564,8 @@ async fn publish_claim(
             // Added after the pin, so the pin stays the hash of the row the
             // store returned.
             claimed.thread.attributes = claim_attributes(server.store.as_ref(), thread_id).await;
+            claimed.thread.checkpoint =
+                crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
             Ok(content_json(&claimed))
         }
     }
@@ -1650,6 +1654,54 @@ pub(super) async fn acknowledge_claim(
         None,
     );
     Ok(content_json(&thread))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointClaimArgs {
+    thread_id: uuid::Uuid,
+    claim_lease_id: uuid::Uuid,
+    #[serde(default)]
+    done: Option<String>,
+    #[serde(default)]
+    remaining: Option<String>,
+    #[serde(default)]
+    next_step: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    head_sha: Option<String>,
+}
+
+/// Leave a note of where the work stands for whoever holds the task next. The
+/// newest replaces the last. A stale or expired lease is refused with
+/// [`crate::error::CLAIM_LOST_CODE`], as `renew_claim` is. Thread access is
+/// enforced pre-dispatch (the `thread_id` arg).
+pub(super) async fn checkpoint_claim(
+    server: &crate::server::McpServer,
+    auth: &AuthContext,
+    args: &Value,
+) -> Result<Value, McpError> {
+    let a: CheckpointClaimArgs = crate::tools::parse_args(args)?;
+    let checkpoint = maidan_types::NewClaimCheckpoint {
+        done: a.done,
+        remaining: a.remaining,
+        next_step: a.next_step,
+        branch: a.branch,
+        head_sha: a.head_sha,
+    }
+    .checked()
+    .map_err(McpError::InvalidParams)?;
+    let written = server
+        .store
+        .write_claim_checkpoint(
+            ThreadId(a.thread_id),
+            auth.member_id(),
+            ClaimLeaseId(a.claim_lease_id),
+            checkpoint,
+        )
+        .await?;
+    Ok(content_json(&written))
 }
 
 #[derive(Deserialize)]

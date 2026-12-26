@@ -2164,6 +2164,12 @@ pub struct Thread {
     /// reads; `None` elsewhere and when nobody is waiting on a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_wait: Option<HumanWait>,
+    /// Where the work stands, as the last claim holder that wrote a
+    /// checkpoint left it (`checkpoint_claim`): its own words, not evidence.
+    /// Read by a single-thread read, a claim answer and the live context
+    /// pack; absent on the list reads and when nobody wrote one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<crate::ClaimCheckpoint>,
 }
 
 #[derive(Debug, Clone)]

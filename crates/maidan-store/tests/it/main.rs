@@ -98,6 +98,9 @@ mod child_threads;
 #[path = "../claim_boot_grace.rs"]
 mod claim_boot_grace;
 
+#[path = "../claim_checkpoint.rs"]
+mod claim_checkpoint;
+
 #[path = "../claim_deadline.rs"]
 mod claim_deadline;
 

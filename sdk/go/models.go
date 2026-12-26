@@ -175,6 +175,27 @@ type Thread struct {
 	Stalled        bool       `json:"stalled,omitempty"`
 	// HumanWait is a wait on a person, when there is one.
 	HumanWait json.RawMessage `json:"human_wait,omitempty"`
+	// Checkpoint is where the work stands, as the last holder that wrote one
+	// left it (a single-thread read, a claim answer and the context pack).
+	Checkpoint *ClaimCheckpoint `json:"checkpoint,omitempty"`
+}
+
+// ClaimCheckpoint is where the work on a task stands, in its last writer's own
+// words.
+type ClaimCheckpoint struct {
+	Done      *string `json:"done,omitempty"`
+	Remaining *string `json:"remaining,omitempty"`
+	NextStep  *string `json:"next_step,omitempty"`
+	// Branch is the branch the work so far is pushed to.
+	Branch *string `json:"branch,omitempty"`
+	// HeadSHA is the last commit pushed, as a full SHA.
+	HeadSHA   *string   `json:"head_sha,omitempty"`
+	WrittenBy string    `json:"written_by"`
+	WrittenAt time.Time `json:"written_at"`
+	// CurrentClaim is whether the claim it was written under holds the task now.
+	CurrentClaim bool `json:"current_claim"`
+	// Provenance is how far to trust it: nothing has checked these words.
+	Provenance string `json:"provenance"`
 }
 
 // TaskAttributes say what kind of work a task is and who it is routed to.
@@ -533,6 +554,8 @@ type ThreadContext struct {
 	ParentGrounding     *ParentGrounding   `json:"parent_grounding,omitempty"`
 	AsOf                *int64             `json:"as_of,omitempty"`
 	NextMessageCursor   *string            `json:"next_message_cursor,omitempty"`
+	// Checkpoint is what the last holder that wrote one left for the next.
+	Checkpoint *ClaimCheckpoint `json:"checkpoint,omitempty"`
 }
 
 // StoredEvent is a row of GET /workspaces/{id}/events. Payload is the event
