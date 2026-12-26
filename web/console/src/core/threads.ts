@@ -390,7 +390,7 @@ export type EvidenceEntry = {
   sha256?: string;
   produced_by?: string;
   verdict?: { status?: string; decision?: string; reviewer_id?: string; note?: string | null };
-  packet?: { requested_by?: string; thread_version?: number; evidence_root?: string; self_reported_only?: boolean };
+  packet?: { requested_by?: string; thread_version?: number; evidence_root?: string; self_reported_only?: boolean; after_checks?: boolean };
 };
 export type Evidence = { entries?: EvidenceEntry[]; evidence_changed_since_review?: boolean };
 export type TaskFacts = { result: TaskResult | null; deps: Dependencies | null; evidence: Evidence | null; records: EvidenceRecord[] | null };
@@ -409,6 +409,7 @@ export function evidenceLine(e: EvidenceEntry, name: (id: string | undefined) =>
     case "land_gate_verdict":
       return `Automated check: ${e.verdict?.status ?? "unknown"}`;
     case "review_requested":
+      if (e.packet?.after_checks) return `Checks finished during the review, evidence root ${short(e.packet.evidence_root)}`;
       return `Handed to review by ${name(e.packet?.requested_by)} at version ${e.packet?.thread_version ?? "?"}, evidence root ${short(e.packet?.evidence_root)}${e.packet?.self_reported_only ? " (self-reported only)" : ""}`;
     case "review_verdict":
       return `Review: ${String(e.verdict?.decision ?? "").replace(/_/g, " ")} by ${name(e.verdict?.reviewer_id)}${e.verdict?.note ? `: ${e.verdict.note}` : ""}`;

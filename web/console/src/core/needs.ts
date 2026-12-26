@@ -2,6 +2,7 @@
 // signed-in member. A port of the classic board's needs.js and the gate half
 // of tools.js, with the DOM taken out. Fetch is passed in, so it is tested.
 import { guarded, apiPath, headers, failure, keepAuth, ApiError, uiPath, writeInit, type CredentialMode, type Credentials } from "./api.ts";
+import type { Checks } from "./advice.ts";
 import { BOARD_KINDS, type Fetch } from "./board.ts";
 import { formatBytes } from "./tools.ts";
 
@@ -34,13 +35,13 @@ export type GateView = {
 
 /** GET /threads/{id}/review-packet: what a task was handed to review with. */
 export type AttestationTier = "verified" | "attached" | "self_reported";
-export type Attestation = { kind: "result" | "artifact" | "land_gate"; sha256?: string | null; tier: AttestationTier | string; attested_by: string };
+export type Attestation = { kind: "result" | "artifact" | "land_gate" | "ci"; sha256?: string | null; tier: AttestationTier | string; attested_by?: string | null };
 export type ReviewPacket = {
   thread_version?: number;
   requested_by?: string;
   evidence_root: string;
   self_reported_only: boolean;
-  manifest: { result?: { sha256: string; produced_by: string } | null; artifacts?: string[]; attestations?: Attestation[] };
+  manifest: { result?: { sha256: string; produced_by: string } | null; artifacts?: string[]; ci?: Checks[]; attestations?: Attestation[] };
 };
 export type ArtifactMeta = { filename?: string | null; kind?: string | null; size_bytes?: number | null; uploaded_by?: string | null };
 export type ArtifactLink = { sha256: string; linked_by?: string | null; linked_at?: string | null };
@@ -50,8 +51,10 @@ export type PacketRead = { state: "ready"; packet: ReviewPacket } | { state: "no
 
 /** One line of evidence as a row shows it. */
 export type EvidenceItem = {
-  kind: "result" | "artifact" | "land_gate";
+  kind: "result" | "artifact" | "land_gate" | "ci";
   label: string;
+  /** What the item is about, beside its label: the pull request of its checks. */
+  about?: string;
   sha: string | null;
   by: string | null;
   tier: { word: string; title: string; wire: string } | null;
@@ -59,9 +62,9 @@ export type EvidenceItem = {
 };
 
 const TIER_TEXT: Record<string, [string, string]> = {
-  verified: ["verified", "An automated check the server accepts when the task closes"],
+  verified: ["verified", "Checked by something other than the task's own workers"],
   attached: ["attached", "Linked by a member who never worked the task"],
-  self_reported: ["self-reported", "The work's own account: from a member who worked the task"],
+  self_reported: ["self-reported", "The work's own account: from a member who worked the task, or checks the change could have made pass"],
 };
 
 function tierOf(a: Attestation | undefined): EvidenceItem["tier"] {
@@ -71,10 +74,17 @@ function tierOf(a: Attestation | undefined): EvidenceItem["tier"] {
 }
 
 
+/** How a pull request's checks stood when the review was handed them. */
+export function checksLabel(c: Checks): string {
+  if (c.status === "success") return "checks passed";
+  if (c.status === "failure") return c.failing_jobs?.length ? `checks failed: ${c.failing_jobs.join(", ")}` : "checks failed";
+  return c.status === "pending" ? "checks running" : "checks unreadable";
+}
+
 /**
  * The evidence a review row shows before Approve: the result, each linked
- * artifact and each land-gate pass, with the tier the server gave it at the
- * hand-off. An artifact the packet pinned that the task no longer links is
+ * artifact, each land-gate pass and the checks on each pull request, with the
+ * tier the server gave it at the hand-off. An artifact the packet pinned that the task no longer links is
  * flagged, since approving that packet is refused. `links` null means the
  * read failed, so nothing is flagged.
  */
@@ -99,7 +109,11 @@ export function evidenceItems(packet: ReviewPacket, metas: Map<string, ArtifactM
       unlinked: links !== null && !link,
     });
   });
-  for (const g of of("land_gate")) out.push({ kind: "land_gate", label: "automated check", sha: g.sha256 ?? null, by: g.attested_by, tier: tierOf(g), unlinked: false });
+  for (const g of of("land_gate")) out.push({ kind: "land_gate", label: "automated check", sha: g.sha256 ?? null, by: g.attested_by ?? null, tier: tierOf(g), unlinked: false });
+  for (const c of m.ci ?? []) {
+    // One tier covers every pull request, and only once all of them passed.
+    out.push({ kind: "ci", label: checksLabel(c), about: `${c.repo}#${c.pull_number}`, sha: c.head_sha, by: null, tier: tierOf(of("ci")[0]), unlinked: false });
+  }
   return out;
 }
 

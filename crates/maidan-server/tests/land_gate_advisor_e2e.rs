@@ -20,7 +20,10 @@ use maidan_server::{
     land_gate_advisor::LandGateAdvisor, router, test_support, AppState, FederationRuntime,
 };
 use maidan_store::{prelude::*, run_sqlite_migrations};
-use maidan_types::{MemberKind, NewChannel, NewMessage, NewThread, TaskAttributes, ThreadId};
+use maidan_types::{
+    CiStatus, CiUnproven, MemberKind, NewChannel, NewMessage, NewPullCi, NewThread, TaskAttributes,
+    ThreadId,
+};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
@@ -1110,6 +1113,117 @@ async fn an_answer_that_cannot_be_kept_is_not_shown() {
     let kept: Value = ask().await.unwrap().json().await.unwrap();
     assert_eq!(kept["cached"], false, "{kept}");
     assert_eq!(world.asked().len(), 2);
+    gate_is_untouched(&world, thread).await;
+}
+
+/// The checks Maidan read on the delivered commit go before what the agent
+/// said of its tests: failed ones settle the advice with no model asked,
+/// running ones keep it from green, and ones that prove themselves stand in
+/// for a test report.
+#[tokio::test]
+async fn the_checks_on_the_delivered_commit_go_before_the_agents_word() {
+    let world = spawn(Some(Some(INSTANCE_KEY))).await;
+    let (thread, tenant) = handed_off(&world, "checks").await;
+    world
+        .store
+        .register_change_pull(tenant.workspace_id, thread, "example/app", 7, None)
+        .await
+        .unwrap();
+    let read = |status: CiStatus, unproven: Option<CiUnproven>| {
+        world.store.record_pull_ci(NewPullCi {
+            workspace_id: tenant.workspace_id,
+            repo: "example/app".into(),
+            pull_number: 7,
+            head_sha: "c".repeat(40),
+            status,
+            failing_jobs: match status {
+                CiStatus::Failure => vec!["unit tests".into()],
+                _ => Vec::new(),
+            },
+            unproven,
+            log_tail: None,
+            finished: status != CiStatus::Pending,
+            merge_state: None,
+            unresolved_threads: 0,
+            unresolved_thread_links: Vec::new(),
+            missing_checks: Vec::new(),
+            gate_reasons: None,
+            merge_queue: None,
+            head_ahead: true,
+            reviews: Vec::new(),
+        })
+    };
+    let client = tenant.client();
+    let advise = || async {
+        let response = client
+            .post(world.advice_url(thread))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json::<Value>().await.unwrap()
+    };
+
+    // Everything the agent says is clear, and its checks are still running.
+    read(CiStatus::Pending, None).await.unwrap();
+    let advice = advise().await;
+    assert_eq!(advice["land"], "amber", "{advice}");
+    assert_eq!(advice["reasons"], json!(["ci_running"]));
+    assert_eq!(advice["checks"][0]["status"], "pending");
+    let asked = world.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        !asked[0].1.to_string().contains("pull_number"),
+        "the checks are read by the rules and not sent to the provider"
+    );
+
+    // The agent said nothing of its tests, and the checks show them. The
+    // answer held for the running checks is not shown again.
+    world.answer("tests_passed", 0.02);
+    read(CiStatus::Success, None).await.unwrap();
+    let advice = advise().await;
+    assert_eq!(advice["land"], "green", "{advice}");
+    assert_eq!(advice["cached"], false);
+    let tests = advice["judgments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == "tests_passed")
+        .unwrap();
+    assert_eq!(tests["concern"], false, "{tests}");
+
+    read(CiStatus::Success, Some(CiUnproven::NoActionsJob))
+        .await
+        .unwrap();
+    let advice = advise().await;
+    assert_eq!(advice["reasons"], json!(["tests_not_reported"]), "{advice}");
+
+    // Failed checks need no judgment, whatever the agent claims.
+    world.answer("tests_passed", 0.99);
+    read(CiStatus::Failure, None).await.unwrap();
+    let asked = world.asked().len();
+    let advice = advise().await;
+    assert_eq!(advice["land"], "red", "{advice}");
+    assert_eq!(advice["reasons"], json!(["ci_failed"]));
+    assert_eq!(advice["provider"], "maidan");
+    assert_eq!(advice["judgments"], json!([]));
+    assert_eq!(advice["checks"][0]["failing_jobs"], json!(["unit tests"]));
+    assert!(advice.get("id").is_none() && advice.get("key_source").is_none());
+    assert_eq!(world.asked().len(), asked, "no model was asked");
+    let kept: Value = client
+        .get(world.advice_url(thread))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        kept.as_array().unwrap().len(),
+        asked,
+        "nothing was answered"
+    );
     gate_is_untouched(&world, thread).await;
 }
 

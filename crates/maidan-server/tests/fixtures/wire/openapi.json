@@ -1595,6 +1595,51 @@
         ],
         "type": "object"
       },
+      "CiEvidence": {
+        "description": "How the checks stood on an open pull request a task delivers, as Maidan\nlast read them from GitHub. The commit is part of it: a reading is about no\nother. A pull request the thread only watches is not one it delivers.",
+        "properties": {
+          "failing_jobs": {
+            "description": "The checks that failed, at most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "head_sha": {
+            "description": "The commit the checks ran on.",
+            "type": "string"
+          },
+          "pull_number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Lowercase `owner/name`.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CiStatus"
+          },
+          "unproven": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiUnproven",
+                "description": "Why a success is not proof; absent when it is, and when the checks did\nnot pass."
+              }
+            ]
+          }
+        },
+        "required": [
+          "repo",
+          "pull_number",
+          "head_sha",
+          "status"
+        ],
+        "type": "object"
+      },
       "CiStatus": {
         "description": "How the checks on a pull request's head stand.",
         "enum": [
@@ -1602,6 +1647,15 @@
           "success",
           "failure",
           "unreadable"
+        ],
+        "type": "string"
+      },
+      "CiUnproven": {
+        "description": "Why passing checks do not show that the work passed: the work itself may\nhave decided what they say.",
+        "enum": [
+          "workflows_differ",
+          "no_actions_job",
+          "workflows_unread"
         ],
         "type": "string"
       },
@@ -3659,8 +3713,15 @@
         "description": "One piece of evidence and the tier it was given at the hand-off.",
         "properties": {
           "attested_by": {
-            "$ref": "#/components/schemas/MemberId",
-            "description": "Who put it there: the result's producer, the artifact's linker, or the\npass's recorder."
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId",
+                "description": "Who put it there: the result's producer, the artifact's linker, or the\npass's recorder. Absent for `ci`, which Maidan read itself."
+              }
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/EvidenceKind"
@@ -3677,8 +3738,7 @@
         },
         "required": [
           "kind",
-          "tier",
-          "attested_by"
+          "tier"
         ],
         "type": "object"
       },
@@ -3687,12 +3747,13 @@
         "enum": [
           "result",
           "artifact",
-          "land_gate"
+          "land_gate",
+          "ci"
         ],
         "type": "string"
       },
       "EvidenceManifest": {
-        "description": "The evidence a thread put in front of its reviewers when it went to review:\nits result and its linked artifacts, each by content hash. Messages are the\nconversation around the evidence, not the evidence, so a comment after an\napproval does not undo it. No timestamps, so recomputing it from unchanged\nevidence gives the same root on either backend.",
+        "description": "The evidence a thread put in front of its reviewers when it went to review:\nits result and its linked artifacts, each by content hash, and how the\nchecks stood on the commit it delivers. Messages are the conversation\naround the evidence, not the evidence, so a comment after an approval does\nnot undo it. No timestamps, so recomputing it from unchanged\nevidence gives the same root on either backend.",
         "properties": {
           "artifacts": {
             "description": "Linked artifacts' sha256 hashes, sorted.",
@@ -3705,6 +3766,13 @@
             "description": "How far each piece of evidence can be trusted, judged once at the\nhand-off and part of the root, so an approval names the tiers it was\nshown as well as the evidence. Empty on packets recorded before tiers\nexisted, which serialize (and so hash) exactly as they did.",
             "items": {
               "$ref": "#/components/schemas/EvidenceAttestation"
+            },
+            "type": "array"
+          },
+          "ci": {
+            "description": "The checks on each open pull request the thread delivers, as Maidan\nlast read them from GitHub, by repository and number. Absent when it\nhas none open, or none was read.",
+            "items": {
+              "$ref": "#/components/schemas/CiEvidence"
             },
             "type": "array"
           },
@@ -5028,10 +5096,20 @@
             "description": "True when this answer was held from an earlier call for the same\nhand-off and the model was not asked again.",
             "type": "boolean"
           },
+          "checks": {
+            "description": "The checks the advice took into account: those on each open pull\nrequest the task delivers, as Maidan last read them from GitHub.",
+            "items": {
+              "$ref": "#/components/schemas/CiEvidence"
+            },
+            "type": "array"
+          },
           "id": {
-            "description": "Where this answer is kept: its id in `GET /threads/{id}/land-gate/advice`.",
+            "description": "Where this answer is kept: its id in `GET /threads/{id}/land-gate/advice`.\nAbsent when no model was asked.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "judgments": {
             "items": {
@@ -5040,11 +5118,19 @@
             "type": "array"
           },
           "key_source": {
-            "$ref": "#/components/schemas/AdvisorKeySource"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AdvisorKeySource",
+                "description": "Whose key paid for the question; absent when none was asked."
+              }
+            ]
           },
           "land": {
             "$ref": "#/components/schemas/LandColor",
-            "description": "The advice: green when every judgment is settled and clear, red when\nthe hand-off reports a failure or is about other work, amber otherwise."
+            "description": "The advice: green when every judgment is settled and clear and no\ncheck is still running, red when a check failed, the hand-off reports\na failure or it is about other work, amber otherwise."
           },
           "latency_ms": {
             "format": "int64",
@@ -5055,6 +5141,7 @@
             "type": "string"
           },
           "provider": {
+            "description": "The provider that answered, or `maidan` when the checks on the\ndelivered commit failed: that needs no model's judgment, so none was\nasked, and `judgments` is empty.",
             "type": "string"
           },
           "reasons": {
@@ -5072,14 +5159,12 @@
           }
         },
         "required": [
-          "id",
           "provider",
           "model",
           "land",
           "reasons",
           "judgments",
           "thresholds",
-          "key_source",
           "cached",
           "usage",
           "latency_ms"
@@ -8426,6 +8511,17 @@
           "status": {
             "$ref": "#/components/schemas/CiStatus"
           },
+          "unproven": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiUnproven",
+                "description": "Why passing checks are not proof that the work passed; absent when\nthey are, and when they did not pass."
+              }
+            ]
+          },
           "unresolved_thread_links": {
             "description": "Where the first unresolved review threads are, at most 20.",
             "items": {
@@ -9494,8 +9590,12 @@
         "type": "string"
       },
       "ReviewPacket": {
-        "description": "An immutable record of one hand-off to review: who started the review, the\nmanifest of what it was handed, and that manifest's root. Each\n`start_review` writes one; nothing updates it.",
+        "description": "An immutable record of one hand-off to review: who started the review, the\nmanifest of what it was handed, and that manifest's root. Each\n`start_review` writes one; nothing updates it. When the checks on the\ndelivered commit finish before anyone has approved, a new one is written\nwith what they said, so a verdict names a finished reading.",
         "properties": {
+          "after_checks": {
+            "description": "Written because the checks finished on a change already in review, not\nby `start_review`.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"

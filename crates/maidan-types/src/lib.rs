@@ -8,6 +8,7 @@
 
 pub mod cancel;
 pub mod change_metrics;
+pub mod ci_evidence;
 pub mod claim_release;
 pub mod connection;
 pub mod content_seal;
@@ -67,6 +68,7 @@ pub mod workspace_invite;
 
 pub use cancel::*;
 pub use change_metrics::*;
+pub use ci_evidence::*;
 pub use claim_release::*;
 pub use connection::*;
 pub use content_seal::*;

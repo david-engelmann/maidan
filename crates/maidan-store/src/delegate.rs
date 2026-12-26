@@ -3692,6 +3692,13 @@ macro_rules! store_delegations {
                 pull_ci::list_for_thread(self.read_pool(), thread_id).await
             }
 
+            async fn list_delivered_ci(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Vec<maidan_types::CiEvidence>, StoreError> {
+                pull_ci::delivered(self.read_pool(), thread_id).await
+            }
+
             async fn list_slots(
                 &self,
                 workspace_id: WorkspaceId,
