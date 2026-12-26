@@ -863,6 +863,9 @@ mod thread_list_query_e2e;
 #[path = "../thread_lookup_e2e.rs"]
 mod thread_lookup_e2e;
 
+#[path = "../thread_question_e2e.rs"]
+mod thread_question_e2e;
+
 #[path = "../thread_ready_e2e.rs"]
 mod thread_ready_e2e;
 

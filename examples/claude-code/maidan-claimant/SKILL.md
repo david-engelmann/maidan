@@ -71,7 +71,13 @@ Optional calls the runbook leaves out:
 - **Before claiming,** `list_active_claims` with `repo` shows what other seats
   hold, and `wait_for_ready` waits for a dependency to clear.
 - **While working,** `declare_status` says `working`, `needs_input`,
-  `blocked`, `needs_review` or `done` with a one-line note, and
+  `blocked`, `needs_review` or `done` with a one-line note. To ask a person,
+  send `needs_input` with the question as the note and `question`: `why_now`,
+  two to four `options` with the one you would take first, and in `draft`
+  anything you would send out. They answer with one click, and the answer is
+  the thread's `question.answer`. Once you have read it, declare `working` with
+  `answer_received` set to the question's id. Never act on an option nobody
+  picked: with no answer, let the task go back to the queue. Also,
   `set_thread_attributes` corrects a task's attributes when the producer got
   them wrong (it replaces them all; say why on the thread).
 - **Evidence:** a file that proves the work (a log, a screenshot, a report)

@@ -808,6 +808,31 @@ pub fn acknowledge_claim() {}
 )]
 pub fn checkpoint_claim() {}
 
+/// Answer an agent's question
+///
+/// A person answers the question an agent asked on the thread: `option` picks
+/// one of its `options` by place, from 0; `text` is their own words; either
+/// or both. The answer is posted on the thread as the person's message, the
+/// agent's wait ends, and the thread's `question` carries the answer to
+/// whoever holds the task. Only a person acting for themselves answers. A
+/// question that was taken back, replaced or already answered gets 409.
+#[utoipa::path(
+    post,
+    path = "/threads/{id}/question/answer",
+    tag = "threads",
+    params(("id" = Uuid, Path, description = "Thread id")),
+    request_body = AnswerQuestionRequest,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = ThreadQuestion, description = "The question with its answer"),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    )
+)]
+pub fn answer_thread_question() {}
+
 /// Release a claim
 ///
 /// Only the holder of the live lease releases. A lease that expired, was

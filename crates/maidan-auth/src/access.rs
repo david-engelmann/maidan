@@ -295,6 +295,43 @@ pub struct HumanWaits {
     pub blocked: Vec<HumanWait<ThreadBlock>>,
     /// Agents' questions (`needs_input`).
     pub questions: Vec<HumanWait<ThreadStatusDeclaration>>,
+    /// Agents' questions that offer options.
+    pub asked: Vec<HumanWait<maidan_types::ThreadQuestion>>,
+}
+
+/// A person wrote `message` on the thread. It supersedes what the agent
+/// declared there, which described work the reply has moved on, and it answers
+/// the question open on the thread, unless someone wrote it for them: only the
+/// person answers. Best effort, because the message is already posted.
+pub async fn person_replied(
+    store: &dyn Store,
+    auth: &AuthContext,
+    workspace_id: WorkspaceId,
+    message: &maidan_types::Message,
+) {
+    let person = store
+        .get_member_in(workspace_id, auth.member_id())
+        .await
+        .is_ok_and(|m| m.kind == maidan_types::MemberKind::Human);
+    if !person {
+        return;
+    }
+    let mut done = store.clear_thread_status(message.thread_id).await.map(drop);
+    if auth.actor_id() == auth.member_id() {
+        done = done.and(
+            store
+                .answer_thread_question_by_message(message)
+                .await
+                .map(drop),
+        );
+    }
+    if let Err(err) = done {
+        tracing::warn!(
+            thread_id = %message.thread_id.0,
+            error = %err,
+            "a person's reply did not clear what the agent waits on"
+        );
+    }
 }
 
 /// The blocked threads and agents' questions that reach `member_id`. A thread
@@ -316,14 +353,26 @@ pub async fn visible_human_waits(
             waits.blocked.push((tid, title, owner, block));
         }
     }
+    let reaches = |owner: Option<MemberId>, asker: MemberId| {
+        let answerer = owner.filter(|o| *o != asker);
+        asker != member_id && (answerer == Some(member_id) || (answerer.is_none() && is_admin))
+    };
+    let asked = store.list_open_thread_questions(workspace_id).await?;
     for (tid, title, owner, question) in store.list_threads_needing_input(workspace_id).await? {
-        if question.declared_by == member_id {
-            continue;
-        }
-        let answerer = owner.filter(|o| *o != question.declared_by);
-        let reaches = answerer == Some(member_id) || (answerer.is_none() && is_admin);
-        if reaches && can_access_thread(store, auth, tid).await? {
+        // The declaration that came with a question says the same thing.
+        let twice = asked
+            .iter()
+            .any(|(t, _, _, q)| *t == tid && q.asked_by == question.declared_by);
+        if !twice
+            && reaches(owner, question.declared_by)
+            && can_access_thread(store, auth, tid).await?
+        {
             waits.questions.push((tid, title, owner, question));
+        }
+    }
+    for (tid, title, owner, question) in asked {
+        if reaches(owner, question.asked_by) && can_access_thread(store, auth, tid).await? {
+            waits.asked.push((tid, title, owner, question));
         }
     }
     Ok(waits)

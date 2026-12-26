@@ -522,6 +522,35 @@
         ],
         "type": "object"
       },
+      "AnswerQuestionRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /threads/:id/question/answer`: an option, the person's own\nwords, or both.",
+        "properties": {
+          "option": {
+            "description": "Its place in the question's `options`, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "question_id": {
+            "$ref": "#/components/schemas/QuestionId",
+            "description": "The question the person was shown."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "question_id"
+        ],
+        "type": "object"
+      },
       "ApiTokenId": {
         "format": "uuid",
         "type": "string"
@@ -2453,6 +2482,17 @@
           "prefix_sha256": {
             "description": "SHA-256 of the prefix's compact JSON, hex.",
             "type": "string"
+          },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question on the task and its answer, if a person gave one. In the\ntail, and absent from an as-of pack, for the same reasons."
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/ThreadState"
@@ -7876,6 +7916,24 @@
         ],
         "type": "object"
       },
+      "OutgoingDraft": {
+        "additionalProperties": false,
+        "description": "Something the agent would send out, shown in full before the person\nanswers. Maidan does not send it.",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "description": "Who would get it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "type": "object"
+      },
       "PackElision": {
         "description": "An auditable record of the messages a context pack dropped to fit its token\nbudget. The pack keeps the thread's opening message (framing) and its\nmost-recent tail; the elided middle is summarized here, so the omission is\nvisible in the response and recoverable (page from `first_elided_id`, or\nrefetch the thread without a budget).",
         "properties": {
@@ -8737,6 +8795,128 @@
       "PushSubscriptionId": {
         "format": "uuid",
         "type": "string"
+      },
+      "QuestionAnswer": {
+        "description": "What the person said.",
+        "properties": {
+          "answered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "answered_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId"
+              }
+            ]
+          },
+          "label": {
+            "description": "The chosen option's label, so nobody has to count.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "The message that holds the answer, in the person's name. Their own\nwords are there and nowhere else."
+              }
+            ]
+          },
+          "option": {
+            "description": "The option chosen, as its place in `options` from 0. Absent when the\nperson answered in their own words only.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "received_at": {
+            "description": "When a holder of the task said it has the answer.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "answered_at"
+        ],
+        "type": "object"
+      },
+      "QuestionAsk": {
+        "additionalProperties": false,
+        "description": "What a question holds beside its one line.",
+        "properties": {
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutgoingDraft"
+              }
+            ]
+          },
+          "links": {
+            "description": "What the person may want to read first: `http` or `https`, at most 5.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "options": {
+            "description": "Two to four, the one the agent recommends first.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "type": "array"
+          },
+          "why_now": {
+            "description": "Why it cannot wait, or what it holds up.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "why_now",
+          "options"
+        ],
+        "type": "object"
+      },
+      "QuestionId": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "QuestionOption": {
+        "additionalProperties": false,
+        "description": "One way to answer.",
+        "properties": {
+          "detail": {
+            "description": "What choosing it means.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "What the button says, at most 75 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
       },
       "QueueClaimer": {
         "description": "Whose `claim_next` a workspace queue count is read for. `me` narrows every\ncount to the threads `claim_next` could hand the caller: on top of the\nrepository, engine and kind filters, a review whose change the caller's\nmodel family wrote, a thread the caller declined as its own family's, one\nthat needs a skill the caller lacks, and every thread while the caller is\nfrozen are left out. A seat that wakes only for its own `ready` then never\nwakes for work `claim_next` would not give it.",
@@ -12410,6 +12590,17 @@
               }
             ]
           },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question an agent asked a person here, with the answer once there\nis one. Read where `checkpoint` is, so whoever holds the task when the\nanswer comes has it."
+              }
+            ]
+          },
           "stalled": {
             "description": "System-computed and never declarable: the holder has shown no progress\nfor `MAIDAN_STALL_SECS` and has not said it is waiting. Set by the\nboard's reads from [`Thread::last_progress_at`].",
             "type": "boolean"
@@ -13015,6 +13206,54 @@
           "set_at"
         ],
         "type": "object"
+      },
+      "ThreadQuestion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/QuestionAsk"
+          },
+          {
+            "properties": {
+              "answer": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/QuestionAnswer",
+                    "description": "Absent while nobody has answered."
+                  }
+                ]
+              },
+              "asked_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "asked_by": {
+                "$ref": "#/components/schemas/MemberId"
+              },
+              "id": {
+                "$ref": "#/components/schemas/QuestionId"
+              },
+              "question": {
+                "description": "The question itself, one line.",
+                "type": "string"
+              },
+              "thread_id": {
+                "$ref": "#/components/schemas/ThreadId"
+              }
+            },
+            "required": [
+              "id",
+              "thread_id",
+              "question",
+              "asked_by",
+              "asked_at"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The question on a task and, once a person answered, the answer."
       },
       "ThreadRequiredSkill": {
         "description": "A skill a task (thread) requires. A task is claimable by a member only if\nevery required skill is one the member has declared.",
@@ -14391,6 +14630,17 @@
           },
           "overdue": {
             "type": "boolean"
+          },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question in full, when the agent gave the ways to answer it."
+              }
+            ]
           },
           "since": {
             "format": "date-time",
@@ -31746,6 +31996,102 @@
           }
         ],
         "summary": "Track a session's pull request on its task, for the swarm metrics",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/threads/{id}/question/answer": {
+      "post": {
+        "description": "A person answers the question an agent asked on the thread: `option` picks\none of its `options` by place, from 0; `text` is their own words; either\nor both. The answer is posted on the thread as the person's message, the\nagent's wait ends, and the thread's `question` carries the answer to\nwhoever holds the task. Only a person acting for themselves answers. A\nquestion that was taken back, replaced or already answered gets 409.",
+        "operationId": "answer_thread_question",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerQuestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadQuestion"
+                }
+              }
+            },
+            "description": "The question with its answer"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Answer an agent's question",
         "tags": [
           "threads"
         ]

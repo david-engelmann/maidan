@@ -213,7 +213,7 @@
       "name": "list_blocked_threads"
     },
     {
-      "description": "Declare the agent's self-reported status on a thread: working, needs_input, needs_review, blocked, or done, with a one-sentence note. By the claim holder or owner; stalled is refused (system-computed only). Supersedes any prior declaration. Appends StatusDeclared. Requires thread:transition.",
+      "description": "Declare the agent's self-reported status on a thread: working, needs_input, needs_review, blocked, or done, with a one-sentence note. By the claim holder or owner; stalled is refused (system-computed only). Supersedes any prior declaration. To ask a person something, send needs_input with the question as the note and `question`: they answer with one click, and the answer is on the thread's `question` for whoever holds the task. Once you have read it, declare what you do next with `answer_received`. Appends StatusDeclared. Requires thread:transition.",
       "name": "declare_status"
     },
     {

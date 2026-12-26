@@ -581,6 +581,7 @@ pub(super) async fn get_waiting_inbox(
             unread_mentions: &unread,
             blocked: &waits.blocked,
             questions: &waits.questions,
+            asked: &waits.asked,
         },
         chrono::Utc::now(),
         sla,

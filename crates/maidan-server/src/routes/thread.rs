@@ -6,7 +6,7 @@ use axum::http::{header, Response};
 use axum::{extract::State, http::StatusCode, Extension, Json};
 use maidan_auth::{
     capability::{
-        ARTIFACT_UPLOAD, MEMBER_SELF, THREAD_TRANSITION, TOKEN_ADMIN, WORKSPACE_READ,
+        ARTIFACT_UPLOAD, MEMBER_SELF, MESSAGE_POST, THREAD_TRANSITION, TOKEN_ADMIN, WORKSPACE_READ,
         WORKSPACE_WRITE,
     },
     AuthContext,
@@ -416,6 +416,7 @@ pub async fn get_thread(
     thread.ci = state.store.list_thread_pull_ci(ThreadId(id)).await?;
     thread.plan_state = state.store.get_plan_state(ThreadId(id)).await?;
     thread.checkpoint = state.store.get_claim_checkpoint(ThreadId(id)).await?;
+    thread.question = state.store.get_thread_question(ThreadId(id)).await?;
     thread.withheld =
         crate::routes::task_fingerprint::withheld_as_duplicate(&state, &auth, &thread).await?;
     crate::stall::mark(std::iter::once(&mut thread), state.stall_threshold);
@@ -1373,8 +1374,7 @@ pub async fn claim_thread(
     if let Some(stored) = stored {
         super::publish_stored(&state, stored).await;
     }
-    result.thread.checkpoint =
-        maidan_mcp::claim_lease::last_checkpoint(state.store.as_ref(), thread_id).await;
+    maidan_mcp::claim_lease::attach_handover(state.store.as_ref(), &mut result.thread).await;
     Ok(Json(result))
 }
 
@@ -1495,24 +1495,74 @@ pub async fn get_thread_block(
 /// `PUT /threads/:id/status` — declare the agent's self-reported status.
 /// `working`, `needs_input`, `needs_review`, `blocked`, or `done` with a
 /// one-sentence note. By the claim holder or owner; `stalled` is refused
-/// (system-computed only). Supersedes any prior declaration.
-/// `thread:transition` + thread access.
+/// (system-computed only). Supersedes any prior declaration. `needs_input` may
+/// carry a `question` with options, and any other status the `answer_received`
+/// that confirms one. `thread:transition` + thread access.
 pub async fn declare_thread_status(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
     ApiPath(id): ApiPath<uuid::Uuid>,
     ApiJson(body): ApiJson<DeclareStatusRequest>,
-) -> ApiResult<Json<ThreadStatusDeclaration>> {
+) -> ApiResult<Json<DeclaredThreadStatus>> {
     let thread_id = ThreadId(id);
     cap(&auth, THREAD_TRANSITION)?;
     maidan_auth::ensure_thread_access(state.store.as_ref(), &auth, thread_id).await?;
     let note = maidan_types::status_note(&body.note).map_err(ApiError::BadRequest)?;
-    let (declaration, stored) = state
+    let step = maidan_types::QuestionStep::read(body.status, body.question, body.answer_received)
+        .map_err(ApiError::BadRequest)?;
+    let (declared, stored) = state
         .store
-        .declare_thread_status(thread_id, body.status, note, auth.member_id())
+        .declare_thread_status_with(thread_id, body.status, note, auth.member_id(), step)
         .await?;
     publish_stored(&state, stored).await;
-    Ok(Json(declaration))
+    Ok(Json(declared))
+}
+
+/// `POST /threads/:id/question/answer`: a person answers the question an agent
+/// asked on the thread, with one of its options, in their own words, or both.
+/// The answer is posted as their message, and the agent's wait ends. Only a
+/// person acting for themselves answers: an agent holding their delegation
+/// does not, and neither does whoever asked. A question that was taken back,
+/// replaced or already answered is a `409`. `message:post` + thread access.
+pub async fn answer_thread_question(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ApiPath(id): ApiPath<uuid::Uuid>,
+    ApiJson(body): ApiJson<AnswerQuestionRequest>,
+) -> ApiResult<Json<ThreadQuestion>> {
+    let thread_id = ThreadId(id);
+    cap(&auth, MESSAGE_POST)?;
+    let ctx = maidan_auth::authorize_thread(state.store.as_ref(), &auth, thread_id).await?;
+    let member = state
+        .store
+        .get_member_in(ctx.workspace_id, auth.member_id())
+        .await?;
+    if member.kind != MemberKind::Human || auth.actor_id() != auth.member_id() {
+        return Err(ApiError::Forbidden(
+            "only a person, acting for themselves, answers a question".into(),
+        ));
+    }
+    let dm_conversation_id = state
+        .store
+        .dm_conversation_for_thread(thread_id)
+        .await?
+        .map(|d| d.id);
+    let (question, message, stored) = state
+        .store
+        .answer_thread_question(
+            thread_id,
+            body.question_id,
+            maidan_types::NewQuestionAnswer {
+                option: body.option,
+                text: body.text,
+            },
+            member.id,
+            dm_conversation_id,
+        )
+        .await?;
+    publish_stored(&state, stored).await;
+    super::publish_routed_mentions(&state, thread_id, ctx.workspace_id, &message).await;
+    Ok(Json(question))
 }
 
 /// `GET /threads/:id/status` — the thread's active status declaration, or
@@ -2009,8 +2059,7 @@ async fn publish_claim(
             None
         }
     };
-    claimed.thread.checkpoint =
-        maidan_mcp::claim_lease::last_checkpoint(state.store.as_ref(), thread_id).await;
+    maidan_mcp::claim_lease::attach_handover(state.store.as_ref(), &mut claimed.thread).await;
     Ok(Some(claimed))
 }
 

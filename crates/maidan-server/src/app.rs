@@ -890,6 +890,10 @@ pub fn router(state: AppState) -> Router {
                 .merge(delete(routes::clear_thread_block)),
         )
         .route(
+            "/threads/{id}/question/answer",
+            post(routes::answer_thread_question),
+        )
+        .route(
             "/threads/{id}/status",
             put(routes::declare_thread_status).merge(get(routes::get_thread_status)),
         )

@@ -128,6 +128,7 @@ fn bundle(ws: WorkspaceId) -> WorkspaceImport {
             stalled: false,
             human_wait: None,
             checkpoint: None,
+            question: None,
             notices: Vec::new(),
             plan_state: None,
             withheld: None,

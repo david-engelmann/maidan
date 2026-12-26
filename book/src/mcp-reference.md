@@ -1935,7 +1935,7 @@ Every tool's `annotations` carry a `title` and the four hints of the MCP tool sp
 
 ### `declare_status`
 
-**Declare thread status.** Declare the agent's self-reported status on a thread: working, needs_input, needs_review, blocked, or done, with a one-sentence note. By the claim holder or owner; stalled is refused (system-computed only). Supersedes any prior declaration. Appends StatusDeclared. Requires thread:transition.
+**Declare thread status.** Declare the agent's self-reported status on a thread: working, needs_input, needs_review, blocked, or done, with a one-sentence note. By the claim holder or owner; stalled is refused (system-computed only). Supersedes any prior declaration. To ask a person something, send needs_input with the question as the note and `question`: they answer with one click, and the answer is on the thread's `question` for whoever holds the task. Once you have read it, declare what you do next with `answer_received`. Appends StatusDeclared. Requires thread:transition.
 
 **Capability:** `thread:transition`
 
@@ -1944,9 +1944,80 @@ Every tool's `annotations` carry a `title` and the four hints of the MCP tool sp
 ```json
 {
   "properties": {
-    "note": {
-      "description": "One-sentence description of what the agent is doing",
+    "answer_received": {
+      "description": "With any status but needs_input: the id of the question whose answer you have read",
+      "format": "uuid",
       "type": "string"
+    },
+    "note": {
+      "description": "One sentence: what the agent is doing or, with needs_input, the question",
+      "type": "string"
+    },
+    "question": {
+      "additionalProperties": false,
+      "description": "Only with needs_input: a question a person can answer with one click",
+      "properties": {
+        "draft": {
+          "additionalProperties": false,
+          "description": "Anything you would send out, in full. Maidan does not send it",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "description": "Who would get it",
+              "type": "string"
+            }
+          },
+          "required": [
+            "to",
+            "text"
+          ],
+          "type": "object"
+        },
+        "links": {
+          "description": "http or https",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
+        "options": {
+          "description": "The one you recommend first",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "description": "What choosing it means",
+                "maxLength": 500,
+                "type": "string"
+              },
+              "label": {
+                "description": "What the button says",
+                "maxLength": 75,
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4,
+          "minItems": 2,
+          "type": "array"
+        },
+        "why_now": {
+          "description": "Why it cannot wait, or what it holds up",
+          "type": "string"
+        }
+      },
+      "required": [
+        "why_now",
+        "options"
+      ],
+      "type": "object"
     },
     "status": {
       "enum": [

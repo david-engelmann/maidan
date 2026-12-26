@@ -373,6 +373,7 @@ fn requires_credential(op: &Operation) -> bool {
         paths::renew_claim,
         paths::acknowledge_claim,
         paths::checkpoint_claim,
+        paths::answer_thread_question,
         paths::release_claim,
         paths::list_workspace_audit,
         paths::get_workspace_context,

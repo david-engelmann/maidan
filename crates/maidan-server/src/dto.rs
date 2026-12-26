@@ -1113,6 +1113,27 @@ pub struct SetThreadBlock {
 pub struct DeclareStatusRequest {
     pub status: DeclaredStatus,
     pub note: String,
+    /// With `needs_input`: why now, the ways to answer, links and any draft.
+    /// The note is the question.
+    #[serde(default)]
+    pub question: Option<maidan_types::QuestionAsk>,
+    /// With any other status: the question whose answer the caller has read.
+    #[serde(default)]
+    pub answer_received: Option<maidan_types::QuestionId>,
+}
+
+/// Body for `POST /threads/:id/question/answer`: an option, the person's own
+/// words, or both.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerQuestionRequest {
+    /// The question the person was shown.
+    pub question_id: maidan_types::QuestionId,
+    /// Its place in the question's `options`, from 0.
+    #[serde(default)]
+    pub option: Option<u8>,
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// Body for `PUT /threads/:id/wait` — set a wait timer. On `wait_until` the

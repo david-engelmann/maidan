@@ -2175,6 +2175,11 @@ pub struct Thread {
     /// pack; absent on the list reads and when nobody wrote one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<crate::ClaimCheckpoint>,
+    /// The question an agent asked a person here, with the answer once there
+    /// is one. Read where `checkpoint` is, so whoever holds the task when the
+    /// answer comes has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<crate::ThreadQuestion>,
 }
 
 #[derive(Debug, Clone)]
@@ -2759,6 +2764,9 @@ pub struct WaitingItem {
     /// question, which `summary` puts after the thread's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The question in full, when the agent gave the ways to answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<crate::ThreadQuestion>,
     pub since: DateTime<Utc>,
     pub age_secs: i64,
     pub overdue: bool,
@@ -2804,6 +2812,7 @@ fn waiting_item(
         message_id,
         summary,
         detail: None,
+        question: None,
         since,
         age_secs,
         overdue: age_secs > sla_secs,
@@ -2833,6 +2842,14 @@ pub struct WaitingSources<'a> {
         Option<MemberId>,
         ThreadStatusDeclaration,
     )],
+    /// Agents' questions that offer options, and reach them. One stays here
+    /// after its task went back to the queue, until a person answers.
+    pub asked: &'a [(
+        ThreadId,
+        Option<String>,
+        Option<MemberId>,
+        crate::ThreadQuestion,
+    )],
 }
 
 /// Assemble a member's waiting-on-you inbox from its sources. Pure: the
@@ -2851,6 +2868,7 @@ pub fn assemble_waiting_inbox(
         unread_mentions,
         blocked,
         questions,
+        asked,
     } = *sources;
     let mut items = Vec::new();
     for t in assigned {
@@ -2964,6 +2982,21 @@ pub fn assemble_waiting_inbox(
             sla_secs,
         );
         item.detail = Some(declaration.note.clone());
+        items.push(item);
+    }
+    for (tid, title, _owner, question) in asked {
+        let mut item = waiting_item(
+            WaitingKind::Question,
+            Some(*tid),
+            None,
+            None,
+            title.as_deref().unwrap_or("(untitled thread)").to_string() + ": " + &question.question,
+            question.asked_at,
+            now,
+            sla_secs,
+        );
+        item.detail = Some(question.question.clone());
+        item.question = Some(question.clone());
         items.push(item);
     }
     items.sort_by_key(|item| item.since);

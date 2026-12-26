@@ -4005,14 +4005,66 @@ macro_rules! store_delegations {
                 blocks::list_for_threads(self.read_pool(), thread_ids).await
             }
 
-            async fn declare_thread_status(
+            async fn declare_thread_status_with(
                 &self,
                 thread_id: ThreadId,
                 status: DeclaredStatus,
                 note: String,
                 declared_by: MemberId,
-            ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
-                status::declare(self.pool(), thread_id, status, note, declared_by).await
+                step: Option<maidan_types::QuestionStep>,
+            ) -> Result<(maidan_types::DeclaredThreadStatus, StoredEvent), StoreError> {
+                status::declare(self.pool(), thread_id, status, note, declared_by, step).await
+            }
+
+            async fn get_thread_question(
+                &self,
+                thread_id: ThreadId,
+            ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError> {
+                thread_questions::get(self.read_pool(), thread_id).await
+            }
+
+            async fn answer_thread_question(
+                &self,
+                thread_id: ThreadId,
+                id: maidan_types::QuestionId,
+                answer: maidan_types::NewQuestionAnswer,
+                answered_by: MemberId,
+                dm_conversation_id: Option<DmConversationId>,
+            ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError> {
+                messages::refuse_past_stored_bytes(self.pool(), &self.usage_meters, thread_id)
+                    .await?;
+                thread_questions::answer(
+                    self.pool(),
+                    &self.keys,
+                    thread_id,
+                    id,
+                    answer,
+                    answered_by,
+                    dm_conversation_id,
+                )
+                .await
+            }
+
+            async fn answer_thread_question_by_message(
+                &self,
+                message: &Message,
+            ) -> Result<bool, StoreError> {
+                thread_questions::answer_by_message(self.pool(), message).await
+            }
+
+            async fn list_open_thread_questions(
+                &self,
+                workspace_id: WorkspaceId,
+            ) -> Result<
+                Vec<(
+                    ThreadId,
+                    Option<String>,
+                    Option<MemberId>,
+                    maidan_types::ThreadQuestion,
+                )>,
+                StoreError,
+            > {
+                thread_questions::list_open(self.read_pool(), workspace_id).await
             }
 
             async fn clear_thread_status(

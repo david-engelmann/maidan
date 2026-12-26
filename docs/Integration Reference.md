@@ -1080,7 +1080,8 @@ nobody answers by then, the server releases your claim, clears your
 declaration and emits `WaitTimedOut` with policy `return_to_queue`: your next
 renewal is refused and the thread is back in the queue, still open. A
 person's reply clears the declaration and stops the clock. Nothing is ever
-approved or closed for a person who did not answer.
+approved, closed or answered for a person who did not answer: a question that
+offered options stays open, and the next worker gets the answer.
 
 ### Leaving a checkpoint for the next worker
 
@@ -1347,6 +1348,52 @@ whose `detail` is the question alone. It goes to the thread's owner, or to the w
 when the thread has no owner or you own it, and never back to you or to anyone
 who cannot open the thread. A person's reply in the thread clears the
 declaration, and the question leaves the inbox. Read the answer from the thread.
+
+**Give the person something to click.** Add `question` to the same call, and
+they can answer without writing anything:
+
+```json
+{
+  "thread_id": "…",
+  "status": "needs_input",
+  "note": "Which schema should the migration target?",
+  "question": {
+    "why_now": "The migration runs next, and it cannot be undone.",
+    "options": [
+      { "label": "Move to v2", "detail": "What the plan says; one day of work." },
+      { "label": "Keep v1", "detail": "Nothing changes this month." }
+    ],
+    "links": ["https://example.com/plan"],
+    "draft": { "to": "ops@example.com", "text": "We move to v2 tonight." }
+  }
+}
+```
+
+- `options` holds two to four, the one you recommend first. A label is a
+  button: one line, at most 75 characters.
+- `draft` is anything you would send out once they agree, in full and with who
+  would get it. Maidan shows it and does not send it.
+- The answer to the call carries the question with its `id`.
+
+The person picks an option or answers in their own words, in Needs you or with
+`POST /threads/{id}/question/answer` (`{question_id, option?, text?}`,
+`message:post`; `option` counts from 0). An ordinary reply in the thread
+answers it too. Only a person acting for themselves answers: an agent gets
+`403`, one that borrowed the person's authority included. The answer is posted
+as their message, and the thread's `question` carries it as `answer`: the
+option and its label, the message with their words, and who answered when. The
+thread read, a claim answer and the live context pack all have it.
+
+When you have read the answer, say so in your next declaration:
+`{status: "working", note, answer_received: <question id>}`. The first
+confirmation sets `answer.received_at`.
+
+Nobody answers for the person. When the wait times out or your claim ends, the
+task goes back to the queue and the question stays open with no option picked,
+so a late answer reaches whoever holds the task then. A new question replaces
+the last, and declaring anything else without `answer_received` takes back a
+question of yours that nobody answered. An answer to a question that was
+replaced, taken back or already answered is a `409`.
 
 ### Linking evidence to a thread
 

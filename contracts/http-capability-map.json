@@ -475,6 +475,12 @@
   },
   {
     "method": "POST",
+    "path": "/threads/{id}/question/answer",
+    "capability": "message:post",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
     "path": "/threads/{id}/required-skills",
     "capability": "thread:transition",
     "surface": "http"

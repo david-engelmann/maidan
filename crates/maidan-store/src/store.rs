@@ -3704,7 +3704,59 @@ pub trait AssignmentStore: Send + Sync {
         status: DeclaredStatus,
         note: String,
         declared_by: MemberId,
-    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError>;
+    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
+        let (declared, stored) = self
+            .declare_thread_status_with(thread_id, status, note, declared_by, None)
+            .await?;
+        Ok((declared.declaration, stored))
+    }
+    /// The same, and in the same transaction ask a person the question the
+    /// note states, or confirm the answer to one.
+    async fn declare_thread_status_with(
+        &self,
+        thread_id: ThreadId,
+        status: DeclaredStatus,
+        note: String,
+        declared_by: MemberId,
+        step: Option<maidan_types::QuestionStep>,
+    ) -> Result<(maidan_types::DeclaredThreadStatus, StoredEvent), StoreError>;
+    /// The question an agent asked a person on the thread, answered or not.
+    async fn get_thread_question(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError>;
+    /// Post a person's answer to question `id` in their name, record it on the
+    /// question and drop the declaration that waited on it. The caller has
+    /// checked that `answered_by` is a person acting for themselves.
+    async fn answer_thread_question(
+        &self,
+        thread_id: ThreadId,
+        id: maidan_types::QuestionId,
+        answer: maidan_types::NewQuestionAnswer,
+        answered_by: MemberId,
+        dm_conversation_id: Option<DmConversationId>,
+    ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError>;
+    /// Take a person's message as the answer, in their own words, to the
+    /// question that was open when they wrote it. Whether there was one.
+    async fn answer_thread_question_by_message(
+        &self,
+        message: &Message,
+    ) -> Result<bool, StoreError>;
+    /// A workspace's open threads whose question, asked by an agent, no person
+    /// has answered: (thread_id, title, owner_id, question), oldest first. One
+    /// stays listed after its asker's claim ended.
+    async fn list_open_thread_questions(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<
+        Vec<(
+            ThreadId,
+            Option<String>,
+            Option<MemberId>,
+            maidan_types::ThreadQuestion,
+        )>,
+        StoreError,
+    >;
     /// Clear a thread's status declaration. Used when a human responds —
     /// the declaration is superseded by human activity. Returns the cleared
     /// declaration; `None` if there was none (idempotent).

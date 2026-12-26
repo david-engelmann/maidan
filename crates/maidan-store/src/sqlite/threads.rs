@@ -2216,6 +2216,7 @@ pub(super) fn row_to_thread(row: &sqlx::sqlite::SqliteRow) -> Result<Thread, Sto
         stalled: false,
         human_wait: None,
         checkpoint: None,
+        question: None,
         notices: Vec::new(),
         plan_state: None,
         withheld: None,

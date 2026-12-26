@@ -659,6 +659,9 @@ mod thread_priorities;
 #[path = "../thread_priority_dispatch.rs"]
 mod thread_priority_dispatch;
 
+#[path = "../thread_questions.rs"]
+mod thread_questions;
+
 #[path = "../thread_results.rs"]
 mod thread_results;
 

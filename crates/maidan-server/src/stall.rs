@@ -114,6 +114,7 @@ mod tests {
             stalled: false,
             human_wait: None,
             checkpoint: None,
+            question: None,
         }
     }
 
