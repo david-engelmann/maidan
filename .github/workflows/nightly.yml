@@ -425,4 +425,4 @@ jobs:
           command: cargo-kani
           args: --version
       - name: a planted false proof fails, and the proofs hold
-        run: scripts/kani-proofs.sh
+        run: bash scripts/kani-proofs.sh
