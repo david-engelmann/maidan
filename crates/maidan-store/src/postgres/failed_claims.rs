@@ -1,10 +1,10 @@
 //! Claims of a task that come to nothing, in a row: counting them, and asking
-//! a person once there are [`MAX_FAILED_CLAIMS`]. The rule that stops such a
+//! a person once there are [`maidan_types::MAX_FAILED_CLAIMS`]. The rule that stops such a
 //! task being offered is [`crate::claimability::spent`].
 
 use maidan_types::{
     failed_claims_prompt, ApprovalGateKind, ChannelId, Event, MemberId, StoredEvent, ThreadId,
-    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON, MAX_FAILED_CLAIMS,
+    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON,
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;

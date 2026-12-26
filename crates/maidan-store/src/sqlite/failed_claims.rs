@@ -2,7 +2,7 @@
 
 use maidan_types::{
     failed_claims_prompt, ApprovalGateKind, ChannelId, Event, MemberId, StoredEvent, ThreadId,
-    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON, MAX_FAILED_CLAIMS,
+    WorkspaceId, FAILED_CLAIMS_CLAIM_REFUSAL, FAILED_CLAIMS_HELD_REASON,
 };
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
