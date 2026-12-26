@@ -180,6 +180,7 @@ mod result_metrics;
 pub mod retention_policy;
 mod review_family;
 mod review_head;
+mod rework;
 mod share_tickets;
 pub mod shred_residue;
 pub mod sqlite;

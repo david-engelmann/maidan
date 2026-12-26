@@ -1191,6 +1191,31 @@ cheapest combination with at least `min_completed` completed tasks (1 to
 1000, default 3); a harness reads it when it starts a task in that class and
 keeps it for the whole task.
 
+`GET /workspaces/{id}/usage-rework` is what review sent back and what review
+cost, charged to the model and effort that wrote the work (`workspace:read`,
+the caller's workspace only). It counts rounds: work handed over once for
+review, however many verdicts read it. A round belongs to the claim last taken
+on the task when the verdict was given, or when the review task was claimed.
+Each group is one `kind` of task in one `repo` and `area`, written by one
+`model` and `effort`, with its `rounds`, how many were `sent_back`,
+`review_usd_micros` (spent on review tasks opened under the change) and
+`written_usd_micros` (spent by the claims that wrote it). An
+`area` is the directory, at most two deep, that holds everything in the task's
+footprint; `.` means the repository's root or more than one area.
+`since` (inclusive) and `until` (exclusive) are optional RFC 3339 bounds on
+when the review happened.
+
+What cannot be charged is in `unattributed`, by task, with the reason:
+`no_claim` (nobody held the task, or its claim ended before claims were
+recorded), `no_usage` (the claim reported none), `several_models` (its reports
+name more than one model or effort) or `no_change` (a review task with no
+parent). The groups and this list add up to everything in the window. The answer
+names no member, so it compares models on kinds of work and is not a score of
+an agent. A task the caller may not read is counted without its id. Compare
+groups only when both have enough rounds to mean something: the read gives
+counts, not a verdict. `truncated` says the window holds more than 5,000
+verdicts or review claims and the oldest were left out.
+
 `GET /workspaces/{id}/usage-seats` is per-seat cost (`workspace:read`, the
 caller's workspace only). It sums the workspace's completed usage reports by
 the member that reported them (the seat that held the claim), most expensive

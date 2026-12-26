@@ -521,6 +521,9 @@ mod reviews;
 #[path = "../revoke_cascade.rs"]
 mod revoke_cascade;
 
+#[path = "../rework.rs"]
+mod rework;
+
 #[path = "../room_lsn.rs"]
 mod room_lsn;
 

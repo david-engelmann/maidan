@@ -346,6 +346,10 @@ pub fn router(state: AppState) -> Router {
             get(routes::get_workspace_usage_seats),
         )
         .route(
+            "/workspaces/{id}/usage-rework",
+            get(routes::get_workspace_usage_rework),
+        )
+        .route(
             "/workspaces/{id}/tombstones",
             get(routes::list_workspace_tombstones),
         )

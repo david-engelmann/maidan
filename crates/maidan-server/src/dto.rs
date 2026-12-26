@@ -780,6 +780,16 @@ pub struct SeatCostParams {
     pub limit: Option<i64>,
 }
 
+/// Query params for rework by model, effort and kind of task.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReworkParams {
+    /// Inclusive start of the reviews read (RFC 3339); omitted, the first.
+    pub since: Option<DateTime<Utc>>,
+    /// Exclusive end (RFC 3339); omitted, now.
+    pub until: Option<DateTime<Utc>>,
+}
+
 /// Query params for lifting a repository pause.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

@@ -708,6 +708,13 @@ macro_rules! store_delegations {
                 usage_ledger::task_class_usage(self.read_pool(), workspace_id).await
             }
 
+            async fn rework(
+                &self,
+                query: maidan_types::ReworkQuery,
+            ) -> Result<maidan_types::Rework, StoreError> {
+                rework::read(self.read_pool(), query).await
+            }
+
             async fn usage_rollup(
                 &self,
                 query: UsageRollupQuery,
