@@ -140,6 +140,9 @@ mod channel_occupancy_e2e;
 #[path = "../channel_queue_depth_e2e.rs"]
 mod channel_queue_depth_e2e;
 
+#[path = "../claim_checkpoint_e2e.rs"]
+mod claim_checkpoint_e2e;
+
 #[path = "../claim_footprints_e2e.rs"]
 mod claim_footprints_e2e;
 
@@ -295,6 +298,9 @@ mod explicit_delivery_states_e2e;
 
 #[path = "../explorer_e2e.rs"]
 mod explorer_e2e;
+
+#[path = "../failed_claims_gate_e2e.rs"]
+mod failed_claims_gate_e2e;
 
 #[path = "../federation_e2e.rs"]
 mod federation_e2e;
@@ -646,6 +652,9 @@ mod registration_owner_e2e;
 
 #[path = "../reindex_job_e2e.rs"]
 mod reindex_job_e2e;
+
+#[path = "../release_claim_decline_e2e.rs"]
+mod release_claim_decline_e2e;
 
 #[path = "../release_own_claims_e2e.rs"]
 mod release_own_claims_e2e;

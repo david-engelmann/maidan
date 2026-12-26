@@ -629,13 +629,15 @@ pub(super) async fn claim_thread(
     }
     // Atomic: the event is appended in the claim's tx and returned only when
     // the CAS actually claimed.
-    let (result, stored) = server
+    let (mut result, stored) = server
         .store
         .claim_thread_with_event(thread_id, member_id)
         .await?;
     if let Some(stored) = stored {
         server.publish_stored(&stored).await;
     }
+    result.thread.checkpoint =
+        crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
     Ok(content_json(&result))
 }
 
@@ -1512,6 +1514,7 @@ pub(super) async fn claim_next_workspace_thread(
         _ => None,
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms as u64);
+    let mut waited_out = false;
     loop {
         if at_wip_limit(server.store.as_ref(), workspace_id, auth.member_id()).await? {
             return Ok(content_json(&Value::Null));
@@ -1528,13 +1531,18 @@ pub(super) async fn claim_next_workspace_thread(
                 a.kind,
             )
             .await?;
-        let Some(stream) = signals.as_mut().filter(|_| claimed.0.is_none()) else {
+        let wait_on = claimed.0.is_none() && !waited_out;
+        let Some(stream) = signals.as_mut().filter(|_| wait_on) else {
             return publish_claim(server, claimed).await;
         };
         publish_claim(server, claimed).await?;
         match tokio::time::timeout_at(deadline, stream.next()).await {
-            Err(_) | Ok(None) => return Ok(content_json(&Value::Null)),
-            Ok(Some(_)) => continue,
+            // Time alone frees some work, and no event says so: a capacity
+            // hold or an empty release's backoff runs out, or a thread stops
+            // being kept for someone else. So the deadline is one last try.
+            Err(_) => waited_out = true,
+            Ok(None) => return Ok(content_json(&Value::Null)),
+            Ok(Some(_)) => {}
         }
     }
 }
@@ -1556,6 +1564,8 @@ async fn publish_claim(
             // Added after the pin, so the pin stays the hash of the row the
             // store returned.
             claimed.thread.attributes = claim_attributes(server.store.as_ref(), thread_id).await;
+            claimed.thread.checkpoint =
+                crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
             Ok(content_json(&claimed))
         }
     }
@@ -1648,11 +1658,61 @@ pub(super) async fn acknowledge_claim(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CheckpointClaimArgs {
+    thread_id: uuid::Uuid,
+    claim_lease_id: uuid::Uuid,
+    #[serde(default)]
+    done: Option<String>,
+    #[serde(default)]
+    remaining: Option<String>,
+    #[serde(default)]
+    next_step: Option<String>,
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    head_sha: Option<String>,
+}
+
+/// Leave a note of where the work stands for whoever holds the task next. The
+/// newest replaces the last. A stale or expired lease is refused with
+/// [`crate::error::CLAIM_LOST_CODE`], as `renew_claim` is. Thread access is
+/// enforced pre-dispatch (the `thread_id` arg).
+pub(super) async fn checkpoint_claim(
+    server: &crate::server::McpServer,
+    auth: &AuthContext,
+    args: &Value,
+) -> Result<Value, McpError> {
+    let a: CheckpointClaimArgs = crate::tools::parse_args(args)?;
+    let checkpoint = maidan_types::NewClaimCheckpoint {
+        done: a.done,
+        remaining: a.remaining,
+        next_step: a.next_step,
+        branch: a.branch,
+        head_sha: a.head_sha,
+    }
+    .checked()
+    .map_err(McpError::InvalidParams)?;
+    let written = server
+        .store
+        .write_claim_checkpoint(
+            ThreadId(a.thread_id),
+            auth.member_id(),
+            ClaimLeaseId(a.claim_lease_id),
+            checkpoint,
+        )
+        .await?;
+    Ok(content_json(&written))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReleaseClaimArgs {
     thread_id: uuid::Uuid,
     claim_lease_id: uuid::Uuid,
     #[serde(default)]
-    decline: Option<maidan_types::ClaimDecline>,
+    decline: Option<maidan_types::DeclineReason>,
+    #[serde(default)]
+    until: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Release a claim (graceful handoff): the current holder returns the thread to
@@ -1660,14 +1720,17 @@ struct ReleaseClaimArgs {
 /// to lapse. A stale or expired lease is refused with
 /// [`crate::error::CLAIM_LOST_CODE`], as `renew_claim` is. Thread access is
 /// enforced pre-dispatch. Emits `ThreadAssignmentChanged`. A `decline` also
-/// tells `claim_next` not to hand this thread back to this member; it is part
-/// of the fenced release, so only the holder records one, for itself.
+/// tells `claim_next` not to hand this thread back to this member, or, for
+/// `no_capacity`, to hand it nothing until `until`; it is part of the fenced
+/// release, so only the holder records one, for itself.
 pub(super) async fn release_claim(
     server: &crate::server::McpServer,
     auth: &AuthContext,
     args: &Value,
 ) -> Result<Value, McpError> {
     let a: ReleaseClaimArgs = crate::tools::parse_args(args)?;
+    let decline = maidan_types::ClaimDecline::requested(a.decline, a.until, chrono::Utc::now())
+        .map_err(McpError::InvalidParams)?;
     let member = auth.member_id();
     // Atomic: release + ThreadAssignmentChanged in one tx.
     let (thread, stored) = server
@@ -1676,7 +1739,7 @@ pub(super) async fn release_claim(
             ThreadId(a.thread_id),
             member,
             ClaimLeaseId(a.claim_lease_id),
-            a.decline,
+            decline,
         )
         .await?;
     server.publish_stored(&stored).await;

@@ -5074,6 +5074,25 @@
         "value": false,
         "reason": "confined to Maidan's database"
       }
+    },
+    "checkpoint_claim": {
+      "title": "Checkpoint claim",
+      "readOnlyHint": {
+        "value": false,
+        "reason": "store.write_claim_checkpoint upserts a maidan_claim_checkpoints row"
+      },
+      "destructiveHint": {
+        "value": true,
+        "reason": "ON CONFLICT (thread_id) DO UPDATE overwrites the thread's previous checkpoint, which another holder may have written"
+      },
+      "idempotentHint": {
+        "value": false,
+        "reason": "each call moves written_at forward, which is the holder's progress clock"
+      },
+      "openWorldHint": {
+        "value": false,
+        "reason": "confined to Maidan's store; no outbound call"
+      }
     }
   }
 }
