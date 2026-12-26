@@ -51,7 +51,9 @@ In short:
    `decline: "own_family"`, and it is not handed back to you. A thread you
    cannot work at all (its head will not fetch, or it names nothing to
    review) is released with `decline: "unworkable"`, and is not handed back
-   to you either. A plain release of a hold in which you posted nothing and
+   to you either. Out of quota, release with `decline: "no_capacity"` and
+   `until`, the time it resets: you are offered nothing until then, and
+   another member takes the thread at once. A plain release of a hold in which you posted nothing and
    stored no result keeps that thread from you for 5 minutes, doubling with
    each such release in a row up to 6 hours; other members are handed it
    meanwhile. A usage report spares only the first such release in a row.

@@ -797,7 +797,7 @@ pub fn acknowledge_claim() {}
     request_body = ReleaseClaim,
     security(("bearerAuth" = [])),
     responses(
-        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token)"),
+        (status = 200, body = Thread, description = "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"),
         (status = 400, response = BadRequest),
         (status = 403, response = Forbidden),
         (status = 404, response = NotFound),
