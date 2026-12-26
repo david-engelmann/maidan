@@ -380,7 +380,9 @@ async fn the_member_is_handed_the_thread_again_once_the_hold_runs_out(
 }
 
 /// 3: each empty release in a row doubles the hold, from 5 minutes up to its
-/// 6-hour cap.
+/// 6-hour cap. Another member gets somewhere now and then, which is not this
+/// member's progress but keeps the task clear of the limit on failed claims
+/// (`claim_failed_limit`).
 async fn consecutive_empty_releases_double_the_hold_up_to_its_cap(store: &dyn Store, pool: &Pool) {
     let r = room(store, "doubling").await;
     let only = task(store, r.channel, "only").await;
@@ -392,6 +394,11 @@ async fn consecutive_empty_releases_double_the_hold_up_to_its_cap(store: &dyn St
         assert_eq!(count, n, "empty release {n}");
         assert_hold(reclaim_after, window, expected, &format!("hold {n}"));
         assert!(next(store, &r, r.a).await.is_none(), "held back after {n}");
+        if n % (MAX_FAILED_CLAIMS - 1) == 0 {
+            let held = take(store, &r, r.b, only).await;
+            say(store, only, r.b).await;
+            release(store, &held, r.b).await;
+        }
         pool.run_out(only, r.a).await;
         expected = (expected * 2).min(MAX_HOLD_SECS);
     }

@@ -606,7 +606,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ApprovalGateKind",
-            "description": "Why the gate was opened. `request` is an agent's own ask. `review_round_cap`\nis the server asking a person whether a task that has been sent back\nenough times should go around again."
+            "description": "Why the gate was opened. `request` is an agent's own ask. The other two\nare the server asking a person whether a task goes back to the queue:\n`review_round_cap` when review has sent it back enough times, and\n`failed_claims` when enough claims of it in a row came to nothing."
           },
           "prompt": {
             "type": "string"
@@ -698,7 +698,8 @@
         "description": "Why an approval gate is open.",
         "enum": [
           "request",
-          "review_round_cap"
+          "review_round_cap",
+          "failed_claims"
         ],
         "type": "string"
       },
@@ -1578,6 +1579,59 @@
         ],
         "type": "object"
       },
+      "CheckpointClaim": {
+        "additionalProperties": false,
+        "description": "Leave a note of where the work stands for whoever holds the task next. The\ncurrent holder presents its fencing token. Send the whole checkpoint each\ntime: it replaces the last one, and a field left out is empty.",
+        "properties": {
+          "branch": {
+            "description": "The branch the work so far is pushed to: letters, digits, `.`, `_`, `/`\nand `-`.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claim_lease_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "done": {
+            "description": "What is finished, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "description": "The last commit pushed, as a full 40- or 64-character SHA.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_step": {
+            "description": "The first thing to do next, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remaining": {
+            "description": "What is still to do, at most 1000 characters.",
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "claim_lease_id"
+        ],
+        "type": "object"
+      },
       "ChildThreadSummary": {
         "description": "A child thread collapsed under its parent: the child thread plus a live\ncount of its (non-tombstoned) messages, so a threaded view can show \"N\nreplies\" without loading each child's messages.",
         "properties": {
@@ -1595,6 +1649,51 @@
         ],
         "type": "object"
       },
+      "CiEvidence": {
+        "description": "How the checks stood on an open pull request a task delivers, as Maidan\nlast read them from GitHub. The commit is part of it: a reading is about no\nother. A pull request the thread only watches is not one it delivers.",
+        "properties": {
+          "failing_jobs": {
+            "description": "The checks that failed, at most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "head_sha": {
+            "description": "The commit the checks ran on.",
+            "type": "string"
+          },
+          "pull_number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Lowercase `owner/name`.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CiStatus"
+          },
+          "unproven": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiUnproven",
+                "description": "Why a success is not proof; absent when it is, and when the checks did\nnot pass."
+              }
+            ]
+          }
+        },
+        "required": [
+          "repo",
+          "pull_number",
+          "head_sha",
+          "status"
+        ],
+        "type": "object"
+      },
       "CiStatus": {
         "description": "How the checks on a pull request's head stand.",
         "enum": [
@@ -1604,6 +1703,77 @@
           "unreadable"
         ],
         "type": "string"
+      },
+      "CiUnproven": {
+        "description": "Why passing checks do not show that the work passed: the work itself may\nhave decided what they say.",
+        "enum": [
+          "workflows_differ",
+          "no_actions_job",
+          "workflows_unread"
+        ],
+        "type": "string"
+      },
+      "ClaimCheckpoint": {
+        "description": "Where the work on a task stands, as its last writer left it.",
+        "properties": {
+          "branch": {
+            "description": "The branch the work so far is pushed to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_claim": {
+            "description": "Whether the claim it was written under is the one that holds the task\nnow. `false` means an earlier claim left it.",
+            "type": "boolean"
+          },
+          "done": {
+            "description": "What is finished.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_sha": {
+            "description": "The last commit pushed, as a full SHA.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_step": {
+            "description": "The first thing to do next.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provenance": {
+            "description": "How far to trust it, always [`CHECKPOINT_PROVENANCE`].",
+            "type": "string"
+          },
+          "remaining": {
+            "description": "What is still to do.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/MemberId"
+          }
+        },
+        "required": [
+          "written_by",
+          "written_at",
+          "current_claim",
+          "provenance"
+        ],
+        "type": "object"
       },
       "ClaimLeaseId": {
         "format": "uuid",
@@ -2221,6 +2391,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "checkpoint": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimCheckpoint",
+                "description": "Where the work stands, as the last claim holder that wrote a checkpoint\nleft it: its own words, not evidence. In the tail because each one\nreplaces the last. Absent from an as-of pack, which could only show\ntoday's."
+              }
             ]
           },
           "ci": {
@@ -3171,6 +3352,15 @@
         ],
         "type": "string"
       },
+      "DeclineReason": {
+        "description": "Why a claimant released a claim it will not work, as a request spells it.\nRecorded with the release ([`ClaimDecline`]) so `claim_next` does not hand\nthe same thread straight back.\nWithout it a seat with no usage evidence yet passes the review-family\nguard on every pass and is handed the oldest review it just refused.",
+        "enum": [
+          "own_family",
+          "unworkable",
+          "no_capacity"
+        ],
+        "type": "string"
+      },
       "DeferralReason": {
         "description": "Why the claim queue is holding a thread back.",
         "enum": [
@@ -3659,8 +3849,15 @@
         "description": "One piece of evidence and the tier it was given at the hand-off.",
         "properties": {
           "attested_by": {
-            "$ref": "#/components/schemas/MemberId",
-            "description": "Who put it there: the result's producer, the artifact's linker, or the\npass's recorder."
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId",
+                "description": "Who put it there: the result's producer, the artifact's linker, or the\npass's recorder. Absent for `ci`, which Maidan read itself."
+              }
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/EvidenceKind"
@@ -3677,8 +3874,7 @@
         },
         "required": [
           "kind",
-          "tier",
-          "attested_by"
+          "tier"
         ],
         "type": "object"
       },
@@ -3687,12 +3883,13 @@
         "enum": [
           "result",
           "artifact",
-          "land_gate"
+          "land_gate",
+          "ci"
         ],
         "type": "string"
       },
       "EvidenceManifest": {
-        "description": "The evidence a thread put in front of its reviewers when it went to review:\nits result and its linked artifacts, each by content hash. Messages are the\nconversation around the evidence, not the evidence, so a comment after an\napproval does not undo it. No timestamps, so recomputing it from unchanged\nevidence gives the same root on either backend.",
+        "description": "The evidence a thread put in front of its reviewers when it went to review:\nits result and its linked artifacts, each by content hash, and how the\nchecks stood on the commit it delivers. Messages are the conversation\naround the evidence, not the evidence, so a comment after an approval does\nnot undo it. No timestamps, so recomputing it from unchanged\nevidence gives the same root on either backend.",
         "properties": {
           "artifacts": {
             "description": "Linked artifacts' sha256 hashes, sorted.",
@@ -3705,6 +3902,13 @@
             "description": "How far each piece of evidence can be trusted, judged once at the\nhand-off and part of the root, so an approval names the tiers it was\nshown as well as the evidence. Empty on packets recorded before tiers\nexisted, which serialize (and so hash) exactly as they did.",
             "items": {
               "$ref": "#/components/schemas/EvidenceAttestation"
+            },
+            "type": "array"
+          },
+          "ci": {
+            "description": "The checks on each open pull request the thread delivers, as Maidan\nlast read them from GitHub, by repository and number. Absent when it\nhas none open, or none was read.",
+            "items": {
+              "$ref": "#/components/schemas/CiEvidence"
             },
             "type": "array"
           },
@@ -5028,6 +5232,21 @@
             "description": "True when this answer was held from an earlier call for the same\nhand-off and the model was not asked again.",
             "type": "boolean"
           },
+          "checks": {
+            "description": "The checks the advice took into account: those on each open pull\nrequest the task delivers, as Maidan last read them from GitHub.",
+            "items": {
+              "$ref": "#/components/schemas/CiEvidence"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Where this answer is kept: its id in `GET /threads/{id}/land-gate/advice`.\nAbsent when no model was asked.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "judgments": {
             "items": {
               "$ref": "#/components/schemas/LandGateJudgment"
@@ -5035,11 +5254,19 @@
             "type": "array"
           },
           "key_source": {
-            "$ref": "#/components/schemas/AdvisorKeySource"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AdvisorKeySource",
+                "description": "Whose key paid for the question; absent when none was asked."
+              }
+            ]
           },
           "land": {
             "$ref": "#/components/schemas/LandColor",
-            "description": "The advice: green when every judgment is settled and clear, red when\nthe hand-off reports a failure or is about other work, amber otherwise."
+            "description": "The advice: green when every judgment is settled and clear and no\ncheck is still running, red when a check failed, the hand-off reports\na failure or it is about other work, amber otherwise."
           },
           "latency_ms": {
             "format": "int64",
@@ -5050,6 +5277,7 @@
             "type": "string"
           },
           "provider": {
+            "description": "The provider that answered, or `maidan` when the checks on the\ndelivered commit failed: that needs no model's judgment, so none was\nasked, and `judgments` is empty.",
             "type": "string"
           },
           "reasons": {
@@ -5073,10 +5301,240 @@
           "reasons",
           "judgments",
           "thresholds",
-          "key_source",
           "cached",
           "usage",
           "latency_ms"
+        ],
+        "type": "object"
+      },
+      "LandGateAdviceAnswer": {
+        "description": "One of the model's answers, as it was read.",
+        "properties": {
+          "answer": {
+            "description": "How the rules read it: `yes`, `no` or `unsettled`.",
+            "type": "string"
+          },
+          "concern": {
+            "description": "Whether this answer kept the advice from green.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The question's stable name, such as `tests_passed`.",
+            "type": "string"
+          },
+          "probability": {
+            "description": "The probability that the answer is yes. Absent when the provider\ndeclined the question.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "answer",
+          "concern"
+        ],
+        "type": "object"
+      },
+      "LandGateAdviceOutcome": {
+        "description": "What became of the hand-off an answer was given for. Read from the records\neach time, so it fills in as the change is reviewed, checked and merged.",
+        "properties": {
+          "ci": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiStatus",
+                "description": "How the checks on the same commit stood when Maidan last read them."
+              }
+            ]
+          },
+          "land_gate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LandGateStatus",
+                "description": "The last land-gate verdict recorded after the answer and before the\ntask was next sent back. A land-gate verdict names no commit."
+              }
+            ]
+          },
+          "land_gate_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merged_at": {
+            "description": "When the pull request merged, if this was the commit that merged.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reverted_at": {
+            "description": "When a revert of that merge landed. Looked for during the days after a\nmerge that the change sweep watches.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReviewDecision",
+                "description": "What review said after the answer: `request_changes` when a reviewer\nsent it back, else `approve` once one approved it. When the verdict and\nthe answer both name a commit, only a verdict on the same one counts."
+              }
+            ]
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LandGateAdviceRecord": {
+        "description": "One answer a decision model gave about a hand-off, and what became of it.",
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/LandGateAdviceAnswer"
+            },
+            "type": "array"
+          },
+          "asked_actor_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId",
+                "description": "The delegate that asked for `asked_by`, when one did."
+              }
+            ]
+          },
+          "asked_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId",
+                "description": "The member who asked. Absent once that member is deleted."
+              }
+            ]
+          },
+          "head_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Position in the workspace's history; increases with every answer.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_source": {
+            "description": "Whose key paid: `workspace` or `instance`.",
+            "type": "string"
+          },
+          "land": {
+            "$ref": "#/components/schemas/LandColor",
+            "description": "The advice the rules drew from the answers."
+          },
+          "latency_ms": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model as the provider named it in its answer.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/LandGateAdviceOutcome"
+          },
+          "output_tokens": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "packet_sha256": {
+            "description": "Digest of the hand-off the model read. Two answers under one digest\nwere given for the same bytes.",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "pull_number": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "questions_sha256": {
+            "description": "Digest of the questions as they were worded. Answers under different\ndigests are answers to different questions.",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Why it was not green, as stable names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The pull request and commit the hand-off stood at. Absent when no pull\nrequest was tracked on the task.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thread_id": {
+            "$ref": "#/components/schemas/ThreadId"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "provider",
+          "model",
+          "land",
+          "reasons",
+          "answers",
+          "questions_sha256",
+          "packet_sha256",
+          "key_source",
+          "input_tokens",
+          "output_tokens",
+          "latency_ms",
+          "recorded_at",
+          "outcome"
         ],
         "type": "object"
       },
@@ -8189,6 +8647,17 @@
           "status": {
             "$ref": "#/components/schemas/CiStatus"
           },
+          "unproven": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CiUnproven",
+                "description": "Why passing checks are not proof that the work passed; absent when\nthey are, and when they did not pass."
+              }
+            ]
+          },
           "unresolved_thread_links": {
             "description": "Where the first unresolved review threads are, at most 20.",
             "items": {
@@ -8780,11 +9249,30 @@
       },
       "ReleaseClaim": {
         "additionalProperties": false,
-        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token.",
+        "description": "Release a claim (graceful handoff): the current holder returns the thread to\nthe queue by presenting its fencing token. `decline` says why the holder\nwill not work it; there is no free text, so nothing here can carry the\nname of an account or a credential.",
         "properties": {
           "claim_lease_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "decline": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DeclineReason",
+                "description": "Why you will not work this thread. `own_family` (a review of your own\nmodel family's change) and `unworkable` stop `claim-next` handing you\nthis thread; `no_capacity` stops it handing you anything until `until`.\nOmit for a plain release."
+              }
+            ]
+          },
+          "until": {
+            "description": "With `no_capacity` only: when you can work again, at most 31 days\nahead. Omitted, 30 minutes. Claiming a thread directly ends it early.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9257,8 +9745,12 @@
         "type": "string"
       },
       "ReviewPacket": {
-        "description": "An immutable record of one hand-off to review: who started the review, the\nmanifest of what it was handed, and that manifest's root. Each\n`start_review` writes one; nothing updates it.",
+        "description": "An immutable record of one hand-off to review: who started the review, the\nmanifest of what it was handed, and that manifest's root. Each\n`start_review` writes one; nothing updates it. When the checks on the\ndelivered commit finish before anyone has approved, a new one is written\nwith what they said, so a verdict names a finished reading.",
         "properties": {
+          "after_checks": {
+            "description": "Written because the checks finished on a change already in review, not\nby `start_review`.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -9657,7 +10149,7 @@
         "type": "object"
       },
       "SeatCost": {
-        "description": "One seat's spend in a window, read from the usage ledger. A seat is the\nmember that reported the usage (the claim holder), so the id never needs\nto be a metric label. `threads` counts distinct threads, which is what a\ntrace backend joins to the `maidan.thread` spans carrying the same\n`member_id`.",
+        "description": "One seat's spend in a window, read from the usage ledger. A seat is the\nmember that reported the usage (the claim holder), so the id never needs\nto be a metric label. `threads` counts distinct threads, which is what a\ntrace backend joins to the `maidan.claim` spans carrying the same\n`maidan.member_id`.",
         "properties": {
           "first_accepted_at": {
             "format": "date-time",
@@ -11801,6 +12293,17 @@
           },
           "channel_id": {
             "$ref": "#/components/schemas/ChannelId"
+          },
+          "checkpoint": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimCheckpoint",
+                "description": "Where the work stands, as the last claim holder that wrote a\ncheckpoint left it (`checkpoint_claim`): its own words, not evidence.\nRead by a single-thread read, a claim answer and the live context\npack; absent on the list reads and when nobody wrote one."
+              }
+            ]
           },
           "ci": {
             "description": "Where the checks stand on each pull request tracked on the thread, as\nthe change sweep last read them while it was open. Read by a single-thread\nread; empty on the list reads.",
@@ -27341,6 +27844,102 @@
         ]
       }
     },
+    "/threads/{id}/claim/checkpoint": {
+      "post": {
+        "description": "A short note of where the work stands, for whoever holds the task next. The\nnext claim answer, the thread read and the context pack carry it as\n`checkpoint`, marked as the writer's own words and not evidence. Send the\nwhole checkpoint each time: it replaces the last one. It outlives the\nclaim, so work a lapsed lease would have lost can be picked up. Only the\nholder of the live lease writes one; any other caller gets 409\n`claim-lost`, as for a renewal. At least one field must say something.",
+        "operationId": "checkpoint_claim",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckpointClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCheckpoint"
+                }
+              }
+            },
+            "description": "The checkpoint as stored (current holder with the matching fencing token)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Leave a checkpoint on a claim",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/threads/{id}/claim/release": {
       "post": {
         "description": "Only the holder of the live lease releases. A lease that expired, was\ntaken over or was released already answers 409 `claim-lost`, as a renewal\ndoes. During the boot grace after a server starts, a lapsed lease whose\nholder and token still match is accepted. 404 means the thread does not\nexist.",
@@ -27387,7 +27986,7 @@
                 }
               }
             },
-            "description": "Claim released back to the queue (current holder with the matching fencing token)"
+            "description": "Claim released back to the queue (current holder with the matching fencing token), its `decline` recorded with it"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -29276,7 +29875,72 @@
       }
     },
     "/threads/{id}/land-gate/advice": {
+      "get": {
+        "description": "Oldest first, each with what became of the hand-off: the review and\nland-gate verdicts after it, how the checks on its commit stood, and\nwhether it merged and was reverted.",
+        "operationId": "list_land_gate_advice",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LandGateAdviceRecord"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List every answer a decision model gave about a thread's hand-offs",
+        "tags": [
+          "land_gate"
+        ]
+      },
       "post": {
+        "description": "The answer is kept, and read again with `GET` on the same path.",
         "operationId": "advise_land_gate",
         "parameters": [
           {
@@ -39260,6 +39924,87 @@
         "summary": "Count a workspace's events by kind",
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/workspaces/{id}/land-gate/advice": {
+      "get": {
+        "description": "Oldest first, on the threads the caller may read. The last id of a page is\nthe next page's `after`.",
+        "operationId": "list_workspace_land_gate_advice",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LandGateAdviceRecord"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the answers decision models gave across a workspace",
+        "tags": [
+          "land_gate"
         ]
       }
     },

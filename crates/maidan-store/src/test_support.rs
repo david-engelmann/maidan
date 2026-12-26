@@ -59,11 +59,12 @@ pub mod docker {
 pub mod statements {
     use std::future::Future;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
 
     use tracing::instrument::WithSubscriber;
+    use tracing::level_filters::LevelFilter;
     use tracing::span::{Attributes, Id, Record};
-    use tracing::{Event, Metadata, Subscriber};
+    use tracing::{Dispatch, Event, Metadata, Subscriber};
 
     const TARGET: &str = "sqlx::query";
 
@@ -87,11 +88,58 @@ pub mod statements {
         fn exit(&self, _: &Id) {}
     }
 
+    /// Sees nothing. Kept registered beside every [`Counter`]: while a process
+    /// has had one subscriber only, tracing asks the *current thread's* what a
+    /// callsite it meets for the first time is worth, and keeps the answer for
+    /// every thread. Another test's thread, with no subscriber, then turned
+    /// sqlx's callsite off for good, and the counter read 0. With a second one
+    /// registered it asks them all. No level is on under this one, so nothing
+    /// is asked before the counter is registered too.
+    struct Bystander;
+
+    impl Subscriber for Bystander {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            false
+        }
+        fn max_level_hint(&self) -> Option<LevelFilter> {
+            Some(LevelFilter::OFF)
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, _: &Event<'_>) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
     /// Run `fut` and return its output with the number of statements it ran.
     pub async fn count<F: Future>(fut: F) -> (F::Output, usize) {
+        static BYSTANDER: OnceLock<Dispatch> = OnceLock::new();
+        BYSTANDER.get_or_init(|| Dispatch::new(Bystander));
         let counted = Arc::new(AtomicUsize::new(0));
         let output = fut.with_subscriber(Counter(Arc::clone(&counted))).await;
         (output, counted.load(Ordering::SeqCst))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        fn statement() {
+            tracing::debug!(target: super::TARGET, "SELECT 1");
+        }
+
+        /// The other thread meets the callsite first, as a concurrent test's
+        /// query did on the nights this read 0.
+        #[tokio::test]
+        async fn a_statement_another_thread_ran_first_is_still_counted_here() {
+            let ((), counted) = super::count(async {
+                std::thread::spawn(statement).join().expect("join");
+                statement();
+            })
+            .await;
+            assert_eq!(counted, 1);
+        }
     }
 }
 

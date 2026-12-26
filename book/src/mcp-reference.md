@@ -2661,9 +2661,62 @@ Every tool's `annotations` carry a `title` and the four hints of the MCP tool sp
 }
 ```
 
+### `checkpoint_claim`
+
+**Checkpoint claim.** Leave a note of where the work on a claimed thread stands, for whoever holds it next. The next claim answer, get_thread and get_thread_context carry it as checkpoint, marked as your own words and not evidence, so a worker that takes over after your lease lapses starts from it and not from nothing. Push your commits first, then call this with the branch and head_sha: after each piece of work that would be costly to redo, and before a release_claim that hands unfinished work on. Send the whole checkpoint each time: it replaces the last one, and a field you leave out is empty. At least one field must say something. Only the assignee holding the matching fencing token may write one. It does not renew the lease (renew_claim) or say what you are doing now (declare_status), and it posts no message. Put no secrets in it: everyone who can read the thread reads it.
+
+**Capability:** `thread:transition`
+
+**Hints:** `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`
+
+```json
+{
+  "properties": {
+    "branch": {
+      "description": "the branch the work so far is pushed to: letters, digits, '.', '_', '/' and '-'",
+      "maxLength": 200,
+      "type": "string"
+    },
+    "claim_lease_id": {
+      "description": "the fencing token from the claim response's thread.claim_lease_id",
+      "format": "uuid",
+      "type": "string"
+    },
+    "done": {
+      "description": "what is finished",
+      "maxLength": 1000,
+      "type": "string"
+    },
+    "head_sha": {
+      "description": "the last commit pushed, as a full 40- or 64-character SHA",
+      "type": "string"
+    },
+    "next_step": {
+      "description": "the first thing the next worker should do",
+      "maxLength": 1000,
+      "type": "string"
+    },
+    "remaining": {
+      "description": "what is still to do",
+      "maxLength": 1000,
+      "type": "string"
+    },
+    "thread_id": {
+      "format": "uuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "thread_id",
+    "claim_lease_id"
+  ],
+  "type": "object"
+}
+```
+
 ### `release_claim`
 
-**Release claim.** Release a claim (graceful handoff): the current holder returns the thread to the queue immediately by presenting its fencing token, instead of letting the lease lapse — e.g. an agent shutting down cleanly. Only the assignee holding the matching token may release. Clears the assignment and working clock and emits thread_assignment_changed. Pass decline: "own_family" when you let go of a review because its author_family is your own model family: claim_next then stops handing you that review, even before you have reported any usage, and every other member is still handed it. A decline on a thread that is not a review naming its author_family is refused and nothing is released. Pass decline: "unworkable" when you cannot work the thread at all (its head would not fetch, or it names nothing to work on): claim_next stops handing it to you and still hands it to everyone else.
+**Release claim.** Release a claim (graceful handoff): the current holder returns the thread to the queue immediately by presenting its fencing token, instead of letting the lease lapse — e.g. an agent shutting down cleanly. Only the assignee holding the matching token may release. Clears the assignment and working clock and emits thread_assignment_changed. Pass decline: "own_family" when you let go of a review because its author_family is your own model family: claim_next then stops handing you that review, even before you have reported any usage, and every other member is still handed it. A decline on a thread that is not a review naming its author_family is refused and nothing is released. Pass decline: "unworkable" when you cannot work the thread at all (its head would not fetch, or it names nothing to work on): claim_next stops handing it to you and still hands it to everyone else. Pass decline: "no_capacity" when nothing is wrong with the thread but you cannot work any (your provider's quota is spent), with until set to when it resets: claim_next offers you nothing in this workspace until then, another member is handed the thread at once, and it does not count as an empty release. Claiming a thread directly ends that early.
 
 **Capability:** `thread:transition`
 
@@ -2678,15 +2731,21 @@ Every tool's `annotations` carry a `title` and the four hints of the MCP tool sp
       "type": "string"
     },
     "decline": {
-      "description": "why you will not work this thread, so claim_next does not hand it back to you. own_family: a review whose author_family is your own model family. unworkable: any thread you cannot work (its head would not fetch, or it names nothing to work on). Omit for a plain release",
+      "description": "why you will not work this thread, so claim_next does not hand it back to you. own_family: a review whose author_family is your own model family. unworkable: any thread you cannot work (its head would not fetch, or it names nothing to work on). no_capacity: you can work no thread until the time in until. Omit for a plain release",
       "enum": [
         "own_family",
-        "unworkable"
+        "unworkable",
+        "no_capacity"
       ],
       "type": "string"
     },
     "thread_id": {
       "format": "uuid",
+      "type": "string"
+    },
+    "until": {
+      "description": "with decline no_capacity only: when you can work again, RFC 3339, at most 31 days ahead. Omit for 30 minutes",
+      "format": "date-time",
       "type": "string"
     }
   },
@@ -8483,11 +8542,11 @@ Every tool's `annotations` carry a `title` and the four hints of the MCP tool sp
 
 ### `advise_land_gate`
 
-**Advise land gate.** Ask a decision model (TypeSafe's Jev, OpenAI's Decisions API, Google's Gemini Decisions API, Perplexity's Decisions API or Cloudflare's Clef) for advice on a task handed to review. Maidan sends the task's title, description and acceptance, its result and what the agent said, and returns ten yes/no judgments, each with a probability (does what the task asks, reports tests passing, the task asks for a code change, reports a failure, left work undone, asks a person, changes something not asked for, changes sign-in or permissions, deletes data, warns of a risk), plus land: green, amber or red by fixed rules. An unsettled judgment never counts toward green. Advice only: it does not write the gate, approve or close. NotFound when the instance offers no advice; the workspace needs a key for the provider asked unless the instance has one. Requires thread:transition.
+**Advise land gate.** Ask a decision model (TypeSafe's Jev, OpenAI's Decisions API, Google's Gemini Decisions API, Perplexity's Decisions API or Cloudflare's Clef) for advice on a task handed to review. Maidan sends the task's title, description and acceptance, its result and what the agent said, and returns ten yes/no judgments, each with a probability (does what the task asks, reports tests passing, the task asks for a code change, reports a failure, left work undone, asks a person, changes something not asked for, changes sign-in or permissions, deletes data, warns of a risk), plus land: green, amber or red by fixed rules. An unsettled judgment never counts toward green. Failed checks on the pull request the task delivers are red with no model asked, and running ones keep it from green. Advice only: it keeps the answer beside the task and does not write the gate, approve or close. NotFound when the instance offers no advice; the workspace needs a key for the provider asked unless the instance has one. Requires thread:transition.
 
 **Capability:** `thread:transition`
 
-**Hints:** `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true`
+**Hints:** `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`
 
 ```json
 {

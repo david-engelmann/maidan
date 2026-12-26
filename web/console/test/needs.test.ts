@@ -141,6 +141,16 @@ test("evidence lists the result, artifacts and land-gate passes with their tiers
     ["artifact", "artifact (details unavailable)", "mystery", null, true],
     ["land_gate", "automated check", "verified", "ci", false],
   ]);
+  // The checks come last, each on its own pull request and commit.
+  const checked = (status: string, more = {}) => {
+    const ci = [{ repo: "acme/app", pull_number: 7, head_sha: "c0ffee", status, ...more }];
+    const attestations = status === "success" ? [{ kind: "ci" as const, tier: "verified" }] : [];
+    const last = evidenceItems({ ...packet, manifest: { ci, attestations } }, metas, null).at(-1)!;
+    return [last.kind, last.label, last.about, last.sha, last.tier?.word];
+  };
+  assert.deepEqual(checked("success"), ["ci", "checks passed", "acme/app#7", "c0ffee", "verified"]);
+  assert.deepEqual(checked("pending"), ["ci", "checks running", "acme/app#7", "c0ffee", undefined]);
+  assert.deepEqual(checked("failure", { failing_jobs: ["unit tests", "lint"] }), ["ci", "checks failed: unit tests, lint", "acme/app#7", "c0ffee", undefined]);
   // A failed links read flags nothing.
   assert.equal(evidenceItems(packet, metas, null).some((i) => i.unlinked), false);
 });

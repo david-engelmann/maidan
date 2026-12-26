@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Credentials } from "../src/core/api.ts";
-import { AdviceApi, LAND_TITLE, concernCount, judgmentLine, percent, readingOf, reasonText, rowMark, sureness, type Advice } from "../src/core/advice.ts";
+import { AdviceApi, LAND_TITLE, adviceBy, concernCount, judgmentLine, percent, readingOf, reasonText, rowMark, sureness, type Advice } from "../src/core/advice.ts";
 
 const session: Credentials = { base: "http://h", pastedToken: "", tokenSession: false, sessionMemberId: "me" };
 const bearer: Credentials = { base: "http://h", pastedToken: "tok", tokenSession: false, sessionMemberId: null };
@@ -48,6 +48,11 @@ test("each reason and each advice has its own words, and an unknown reason still
   assert.match(reasonText("tests_not_reported"), /no passing tests/);
   assert.match(reasonText("unresolved_failure"), /still failing/);
   assert.equal(reasonText("something_new"), "something new");
+  const checks = [{ repo: "acme/app", pull_number: 7, head_sha: "c0ffee", status: "failure", failing_jobs: ["unit tests", "lint"] }];
+  assert.equal(reasonText("ci_failed", [], checks), "Checks failed on the commit it delivers: unit tests, lint.");
+  for (const id of ["ci_failed", "ci_running", "ci_workflows_differ"]) assert.match(reasonText(id), /[Cc]hecks .*\.$/, id);
+  assert.equal(adviceBy({ provider: "maidan", model: "github-checks" }), "Checks on GitHub");
+  assert.equal(adviceBy({ provider: "typesafe", model: "jev-1.13.0" }), "jev-1.13.0");
 });
 
 test("a reason that rests on an unsettled judgment says it is unclear, and a settled one keeps its sentence", () => {

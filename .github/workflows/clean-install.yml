@@ -52,6 +52,14 @@ jobs:
           set -euo pipefail
           curl -fsSL -o clean-machine-install.sh \
             "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${MAIDAN_TAG}/scripts/clean-machine-install.sh"
+      - name: a release that is not there is refused
+        # What the weekly run is for is an asset that went missing, so first
+        # it must fail on a tag that never had any.
+        run: |
+          if MAIDAN_TAG=v0.0.0-planted MAIDAN_REPO="${GITHUB_REPOSITORY}" bash clean-machine-install.sh >/dev/null 2>&1; then
+            echo "::error title=clean install::the script passed a release that does not exist"
+            exit 1
+          fi
       - name: install, seed, run the two-agent demo, check /health
         run: STRICT=1 MAIDAN_REPO="${GITHUB_REPOSITORY}" bash clean-machine-install.sh 2>&1 | tee install.log
         shell: bash -o pipefail {0}

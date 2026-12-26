@@ -7,12 +7,13 @@
 use chrono::{DateTime, Utc};
 use maidan_types::{
     ApiTokenId, AppId, AppInstallationId, ApprovalGate, ApprovalGateId, ApprovalRisk, ArtifactKind,
-    BlockedReason, ChannelId, ChannelMemberRole, ContentBlock, DeclaredStatus, DelegationGrantId,
-    EgressSurface, EmailDeliveryMode, EscalationPolicy, EventKind, Footprint, FsmHookId, LandColor,
-    LandGateStatus, Member, MemberFreeze, MemberId, MemberKind, PeerId, QueueClaimer, RecipeSpec,
-    RefSide, RelationKind, ReviewDecision, ShareTicket, SlashCommandId, SlashHandlerKind,
-    TaskAttributes, TaskEngine, TaskKind, ThreadDependency, ThreadId, TokenPolicy, TokenQuota,
-    VoteKind, WaitlistEntry, WaitlistEntryId, WebhookSubscriptionId, Workspace, WorkspaceId,
+    BlockedReason, ChannelId, ChannelMemberRole, ContentBlock, DeclaredStatus, DeclineReason,
+    DelegationGrantId, EgressSurface, EmailDeliveryMode, EscalationPolicy, EventKind, Footprint,
+    FsmHookId, LandColor, LandGateStatus, Member, MemberFreeze, MemberId, MemberKind, PeerId,
+    QueueClaimer, RecipeSpec, RefSide, RelationKind, ReviewDecision, ShareTicket, SlashCommandId,
+    SlashHandlerKind, TaskAttributes, TaskEngine, TaskKind, ThreadDependency, ThreadId,
+    TokenPolicy, TokenQuota, VoteKind, WaitlistEntry, WaitlistEntryId, WebhookSubscriptionId,
+    Workspace, WorkspaceId,
 };
 use maidan_types::{ResultDelivery, ThreadResult};
 use serde::{Deserialize, Serialize};
@@ -285,12 +286,53 @@ pub struct AcknowledgeClaim {
     pub claim_lease_id: uuid::Uuid,
 }
 
+/// Leave a note of where the work stands for whoever holds the task next. The
+/// current holder presents its fencing token. Send the whole checkpoint each
+/// time: it replaces the last one, and a field left out is empty.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckpointClaim {
+    pub claim_lease_id: uuid::Uuid,
+    /// What is finished, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub done: Option<String>,
+    /// What is still to do, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub remaining: Option<String>,
+    /// The first thing to do next, at most 1000 characters.
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub next_step: Option<String>,
+    /// The branch the work so far is pushed to: letters, digits, `.`, `_`, `/`
+    /// and `-`.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub branch: Option<String>,
+    /// The last commit pushed, as a full 40- or 64-character SHA.
+    #[serde(default)]
+    pub head_sha: Option<String>,
+}
+
 /// Release a claim (graceful handoff): the current holder returns the thread to
-/// the queue by presenting its fencing token.
+/// the queue by presenting its fencing token. `decline` says why the holder
+/// will not work it; there is no free text, so nothing here can carry the
+/// name of an account or a credential.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseClaim {
     pub claim_lease_id: uuid::Uuid,
+    /// Why you will not work this thread. `own_family` (a review of your own
+    /// model family's change) and `unworkable` stop `claim-next` handing you
+    /// this thread; `no_capacity` stops it handing you anything until `until`.
+    /// Omit for a plain release.
+    #[serde(default)]
+    pub decline: Option<DeclineReason>,
+    /// With `no_capacity` only: when you can work again, at most 31 days
+    /// ahead. Omitted, 30 minutes. Claiming a thread directly ends it early.
+    #[serde(default)]
+    pub until: Option<DateTime<Utc>>,
 }
 
 /// Release every live claim the calling member holds in the workspace, for a
@@ -1202,6 +1244,17 @@ pub struct ListThreadsQuery {
     pub since: Option<chrono::DateTime<chrono::Utc>>,
     pub result_kind: Option<String>,
     pub status: Option<String>,
+}
+
+/// Query for `GET /workspaces/:id/land-gate/advice`: ids ascend, so the last
+/// id of a page is the next page's `after`. `limit` is clamped 1..=500.
+#[derive(Debug, Deserialize, ToSchema, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LandGateAdviceQuery {
+    #[serde(default)]
+    pub after: i64,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema, IntoParams)]

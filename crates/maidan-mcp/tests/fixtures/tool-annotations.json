@@ -9,7 +9,6 @@
     "mixed": "A write whose result the caller then reads as data, not just an echo of the write, so a model could reach for it to look something up. Each one stays a single tool, is never read-only, and its description names the write in the words given here."
   },
   "read_verbs": [
-    "advise",
     "catch",
     "find",
     "get",
@@ -233,16 +232,16 @@
     "advise_land_gate": {
       "title": "Advise land gate",
       "readOnlyHint": {
-        "value": true,
-        "reason": "writes nothing in Maidan: the advisor's answer is returned (and held in memory for fifteen minutes), the pointer and requirement are untouched"
+        "value": false,
+        "reason": "keeps each answer as a maidan_land_gate_advice row; the pointer and requirement are untouched"
       },
       "destructiveHint": {
         "value": false,
-        "reason": "read-only: nothing to destroy"
+        "reason": "only appends an answer to the history; nothing is changed or removed"
       },
       "idempotentHint": {
-        "value": true,
-        "reason": "no Maidan state changes, so repeating has no additional effect (a repeat is answered from the held answer unless refresh is set)"
+        "value": false,
+        "reason": "a repeat with refresh, or after the held answer lapses, asks the model again and keeps another answer"
       },
       "openWorldHint": {
         "value": true,
@@ -5073,6 +5072,25 @@
       "openWorldHint": {
         "value": false,
         "reason": "confined to Maidan's database"
+      }
+    },
+    "checkpoint_claim": {
+      "title": "Checkpoint claim",
+      "readOnlyHint": {
+        "value": false,
+        "reason": "store.write_claim_checkpoint upserts a maidan_claim_checkpoints row"
+      },
+      "destructiveHint": {
+        "value": true,
+        "reason": "ON CONFLICT (thread_id) DO UPDATE overwrites the thread's previous checkpoint, which another holder may have written"
+      },
+      "idempotentHint": {
+        "value": false,
+        "reason": "each call moves written_at forward, which is the holder's progress clock"
+      },
+      "openWorldHint": {
+        "value": false,
+        "reason": "confined to Maidan's store; no outbound call"
       }
     }
   }

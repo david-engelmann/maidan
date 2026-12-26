@@ -4,8 +4,8 @@
 
 use chrono::{DateTime, Utc};
 use maidan_types::{
-    ChannelId, CiStatus, Event, MemberId, MergeQueue, MergeQueueState, NewPullCi, PostedNotice,
-    PreviousRead, PullCi, StoredEvent, ThreadId, WorkspaceId,
+    ChannelId, CiEvidence, CiStatus, CiUnproven, Event, MemberId, MergeQueue, MergeQueueState,
+    NewPullCi, PostedNotice, PreviousRead, PullCi, StoredEvent, ThreadId, WorkspaceId,
 };
 use sqlx::types::Json;
 use sqlx::{PgPool, Row};
@@ -65,7 +65,7 @@ pub async fn get(
     pull_number: i64,
 ) -> Result<Option<PullCi>, StoreError> {
     let row = sqlx::query(
-        "SELECT c.repo, c.pull_number, c.head_sha, c.status, c.failing_jobs, c.log_tail, c.updated_at,
+        "SELECT c.repo, c.pull_number, c.head_sha, c.status, c.failing_jobs, c.unproven, c.log_tail, c.updated_at,
                 c.merge_state, c.unresolved_threads, c.unresolved_thread_links, c.missing_checks,
                 c.gate_reasons, c.merge_queue, c.merge_queue_reason,
                 EXISTS (SELECT 1 FROM maidan_change_pulls p
@@ -89,7 +89,7 @@ pub async fn list_for_thread(
     thread_id: ThreadId,
 ) -> Result<Vec<PullCi>, StoreError> {
     let rows = sqlx::query(
-        "SELECT c.repo, c.pull_number, c.head_sha, c.status, c.failing_jobs, c.log_tail, c.updated_at,
+        "SELECT c.repo, c.pull_number, c.head_sha, c.status, c.failing_jobs, c.unproven, c.log_tail, c.updated_at,
                 c.merge_state, c.unresolved_threads, c.unresolved_thread_links, c.missing_checks,
                 c.gate_reasons, c.merge_queue, c.merge_queue_reason,
                 p.merged_at IS NOT NULL AS landed
@@ -103,6 +103,42 @@ pub async fn list_for_thread(
     .fetch_all(pool)
     .await?;
     rows.iter().map(ci_from).collect()
+}
+
+/// The checks on each open pull request a thread delivers, as last read, one
+/// never read as unreadable: it is part of what the task delivers, and nothing
+/// is known of it. One the thread only watches is somebody else's change.
+pub async fn delivered(
+    db: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
+    thread_id: ThreadId,
+) -> Result<Vec<CiEvidence>, StoreError> {
+    sqlx::query(
+        "SELECT p.repo, p.pull_number, COALESCE(c.head_sha, '') AS head_sha,
+                COALESCE(c.status, 'unreadable') AS status, c.failing_jobs, c.unproven
+         FROM maidan_change_pulls p
+         LEFT JOIN maidan_pull_ci c
+           ON c.repo = p.repo AND c.pull_number = p.pull_number AND c.workspace_id = p.workspace_id
+         WHERE p.thread_id = $1 AND p.closed_at IS NULL AND NOT p.watch_only
+         ORDER BY p.repo, p.pull_number",
+    )
+    .bind(thread_id.0)
+    .fetch_all(db)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(CiEvidence {
+            repo: row.get("repo"),
+            pull_number: row.get("pull_number"),
+            head_sha: row.get("head_sha"),
+            status: status_from(row)?,
+            failing_jobs: row
+                .get::<Option<Json<Vec<String>>>, _>("failing_jobs")
+                .map(|jobs| jobs.0)
+                .unwrap_or_default(),
+            unproven: unproven_from(row)?,
+        })
+    })
+    .collect()
 }
 
 /// Record a read of a tracked pull request's checks and the notices it owes
@@ -161,11 +197,12 @@ pub async fn record_with_events(
         "INSERT INTO maidan_pull_ci
              (repo, pull_number, workspace_id, head_sha, status, failing_jobs, log_tail, updated_at,
               merge_state, unresolved_threads, unresolved_thread_links, missing_checks, gate_reasons,
-              merge_queue, merge_queue_reason, head_ahead, gate_said)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+              merge_queue, merge_queue_reason, head_ahead, gate_said, unproven)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          ON CONFLICT (workspace_id, repo, pull_number) DO UPDATE SET
              head_sha = excluded.head_sha, status = excluded.status,
-             failing_jobs = excluded.failing_jobs, log_tail = excluded.log_tail,
+             failing_jobs = excluded.failing_jobs, unproven = excluded.unproven,
+             log_tail = excluded.log_tail,
              updated_at = excluded.updated_at, merge_state = excluded.merge_state,
              unresolved_threads = excluded.unresolved_threads,
              unresolved_thread_links = excluded.unresolved_thread_links,
@@ -197,6 +234,20 @@ pub async fn record_with_events(
     .bind(new.merge_queue.as_ref().and_then(|queue| queue.reason.clone()))
     .bind(new.head_ahead)
     .bind(said.as_ref().map(Json))
+    .bind(new.unproven.map(CiUnproven::as_str))
+    .execute(&mut *tx)
+    .await?;
+    // Beside each answer about this commit too: the row above moves on with the
+    // next push, and the notices say only how a commit's checks first ended.
+    sqlx::query(
+        "UPDATE maidan_land_gate_advice SET ci_status = $5
+         WHERE workspace_id = $1 AND repo = $2 AND pull_number = $3 AND head_sha = LOWER($4)",
+    )
+    .bind(new.workspace_id.0)
+    .bind(&repo)
+    .bind(new.pull_number)
+    .bind(&new.head_sha)
+    .bind(new.status.as_str())
     .execute(&mut *tx)
     .await?;
     // A push that moved the head dismisses approvals given to an earlier one.
@@ -226,6 +277,7 @@ pub async fn record_with_events(
         };
         dismissed.push(super::events::append_in_tx(&mut tx, &event).await?);
     }
+    super::review_packets::show_ended_checks_in_tx(&mut tx, ThreadId(thread)).await?;
     let mut posted = Vec::new();
     let change = Uuid::now_v7().to_string();
     for (notice, key) in maidan_types::ci_notices(&new, &previous, &change, now) {
@@ -238,14 +290,13 @@ pub async fn record_with_events(
 }
 
 fn ci_from(row: &sqlx::postgres::PgRow) -> Result<PullCi, StoreError> {
-    let status: String = row.get("status");
     Ok(PullCi {
         repo: row.get("repo"),
         pull_number: row.get("pull_number"),
         head_sha: row.get("head_sha"),
-        status: CiStatus::parse(&status)
-            .ok_or_else(|| StoreError::InvalidInput(format!("unknown CI status `{status}`")))?,
+        status: status_from(row)?,
         failing_jobs: row.get::<Json<Vec<String>>, _>("failing_jobs").0,
+        unproven: unproven_from(row)?,
         log_tail: row.get("log_tail"),
         merge_state: row.get("merge_state"),
         unresolved_threads: row.get("unresolved_threads"),
@@ -260,6 +311,26 @@ fn ci_from(row: &sqlx::postgres::PgRow) -> Result<PullCi, StoreError> {
         merge_queue: queue_from(row, row.get("landed")),
         updated_at: row.get::<DateTime<Utc>, _>("updated_at"),
     })
+}
+
+fn status_from(row: &sqlx::postgres::PgRow) -> Result<CiStatus, StoreError> {
+    let status: String = row.get("status");
+    CiStatus::parse(&status)
+        .ok_or_else(|| StoreError::InvalidInput(format!("unknown CI status `{status}`")))
+}
+
+/// Why a success is not proof. Said only of a success: a row from before the
+/// column says it of every status.
+fn unproven_from(row: &sqlx::postgres::PgRow) -> Result<Option<CiUnproven>, StoreError> {
+    let Some(why) = row
+        .get::<Option<String>, _>("unproven")
+        .filter(|_| row.get::<String, _>("status") == CiStatus::Success.as_str())
+    else {
+        return Ok(None);
+    };
+    CiUnproven::parse(&why)
+        .map(Some)
+        .ok_or_else(|| StoreError::InvalidInput(format!("unknown CI doubt `{why}`")))
 }
 
 /// The merge-queue state a row records; landed whatever it recorded once

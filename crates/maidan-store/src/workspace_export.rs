@@ -29,6 +29,7 @@ pub async fn build_workspace_export(
 
     let mut messages = Vec::new();
     let mut pins = Vec::new();
+    let mut land_gate_advice = Vec::new();
     for thread in &threads {
         let mut after: Option<MessageId> = None;
         loop {
@@ -43,6 +44,7 @@ pub async fn build_workspace_export(
             }
         }
         pins.extend(store.list_pins_for_thread(thread.id).await?);
+        land_gate_advice.extend(store.list_land_gate_advice(thread.id).await?);
     }
 
     let message_ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
@@ -76,5 +78,6 @@ pub async fn build_workspace_export(
         message_edits,
         pins,
         references,
+        land_gate_advice,
     })
 }
