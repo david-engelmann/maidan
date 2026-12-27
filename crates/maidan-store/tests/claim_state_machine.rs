@@ -21,6 +21,8 @@ use maidan_types::{
     ThreadId, MAX_FAILED_CLAIMS,
 };
 use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
+use tokio::runtime::Runtime;
 
 const THREADS: usize = 3;
 const MEMBERS: usize = 3;
@@ -119,13 +121,19 @@ struct World {
     members: Vec<MemberId>,
 }
 
-async fn world() -> World {
+/// Migrating takes longer than a case does, so every case shares one database
+/// and has a workspace of its own.
+async fn migrated() -> sqlx::SqlitePool {
     let pool = maidan_search::sqlite_pool_options()
         .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .unwrap();
     run_sqlite_migrations(&pool).await.unwrap();
+    pool
+}
+
+async fn world(pool: &sqlx::SqlitePool) -> World {
     let store = SqliteStore::for_tests(pool.clone());
     let ws = store
         .create_workspace(NewWorkspace { name: "w".into() })
@@ -173,15 +181,15 @@ async fn world() -> World {
     }
     World {
         store,
-        pool,
+        pool: pool.clone(),
         channel: channel.id,
         threads,
         members,
     }
 }
 
-async fn run(ops: Vec<Op>) {
-    let w = world().await;
+async fn run(pool: &sqlx::SqlitePool, ops: Vec<Op>) {
+    let w = world(pool).await;
     let mut model = Model::default();
     let token_for = |model: &Model, thread: usize, stale: bool| -> ClaimLeaseId {
         if stale {
@@ -354,11 +362,15 @@ async fn run(ops: Vec<Op>) {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
-
-    #[test]
-    fn claims_follow_the_model(ops in proptest::collection::vec(op(), 1..40)) {
-        tokio::runtime::Runtime::new().unwrap().block_on(run(ops));
-    }
+#[test]
+fn claims_follow_the_model() {
+    let rt = Runtime::new().unwrap();
+    let pool = rt.block_on(migrated());
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(256));
+    runner
+        .run(&proptest::collection::vec(op(), 1..40), |ops| {
+            rt.block_on(run(&pool, ops));
+            Ok(())
+        })
+        .expect("claims should follow the model");
 }
