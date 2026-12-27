@@ -473,6 +473,7 @@
   {"method":"GET","path":"/workspaces/{id}/usage","kind":"reads"},
   {"method":"GET","path":"/workspaces/{id}/usage-conformance","kind":"reads"},
   {"method":"GET","path":"/workspaces/{id}/usage-meters","kind":"reads"},
+  {"method":"GET","path":"/workspaces/{id}/usage-rework","kind":"reads"},
   {"method":"GET","path":"/workspaces/{id}/usage-rollup","kind":"reads"},
   {"method":"GET","path":"/workspaces/{id}/usage-routing","kind":"reads"},
   {"method":"GET","path":"/workspaces/{id}/usage-seats","kind":"reads"},

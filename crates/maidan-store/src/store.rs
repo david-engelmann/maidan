@@ -884,6 +884,14 @@ pub trait UsageLedgerStore: Send + Sync {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<Vec<TaskClassUsageRow>, StoreError>;
+    /// What review sent back and what it cost, charged to the model and effort
+    /// that wrote the work; what cannot be charged is listed with the reason.
+    /// The workspace's tasks only, and a task the query's reader may not read
+    /// is not named.
+    async fn rework(
+        &self,
+        query: maidan_types::ReworkQuery,
+    ) -> Result<maidan_types::Rework, StoreError>;
     /// Spend, cache shape, and cost per completed task. A thread or member
     /// outside the named workspace is `NotFound`.
     async fn usage_rollup(&self, query: UsageRollupQuery) -> Result<UsageRollup, StoreError>;

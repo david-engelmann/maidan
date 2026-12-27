@@ -345,6 +345,8 @@ export type ReviewStatus = { approvals: number; approvals_met: boolean; max_roun
 export type ReviewThreadLink = { author?: string | null; url: string; };
 export type ReviewVerdict = { actor_id?: null | MemberId; decision: ReviewDecision; head_sha?: string | null; id: number; note?: string | null; recorded_at: string; reviewer_id: MemberId; thread_id: ThreadId; };
 export type RevokeOAuthGrantResponse = { access_tokens_revoked: number; grant_id: string; lineage_id: string; refresh_tokens_revoked: number; };
+export type Rework = { groups: ReworkGroup[]; since?: string | null; truncated: boolean; unattributed: UnattributedRework[]; until?: string | null; workspace_id: WorkspaceId; };
+export type ReworkGroup = { area?: string | null; effort?: string | null; kind: string; model: string; repo?: string | null; review_usd_micros: number; rounds: number; sent_back: number; written_usd_micros: number; };
 export type RiskRollup = SliceNumbers & { threat_model: boolean; };
 export type RoomCard = { $type: string; handle?: string | null; uri: string; workspace_id: WorkspaceId; };
 export type RoomDiscovery = { $type: string; handle_is_alias: boolean; id_kind: string; uri_template: string; };
@@ -475,6 +477,8 @@ export type TransitionAction = "start_review" | "close" | "archive";
 export type TransitionThread = { action: TransitionAction; };
 export type TriageIntakeItem = { channel_id?: string | null; decision: IntakeTriageDecision; reason?: string | null; thread_id?: string | null; };
 export type UnassignThread = Record<string, unknown>;
+export type UnattributedReason = "no_claim" | "no_usage" | "several_models" | "no_change";
+export type UnattributedRework = { reason: UnattributedReason; review_usd_micros: number; rounds: number; sent_back: number; thread_id?: null | ThreadId; };
 export type UniqueAttributeKey = "linear_issue" | "repo";
 export type UnmatchedDeposit = { amount: string; amount_micros: number; block_number: number; chain: CreditChain; from_address: string; log_index: number; seen_at: string; to_address: string; tx_hash: string; };
 export type UnreadCount = { count: number; };
@@ -752,6 +756,7 @@ export type ApiRoute =
   | "GET /workspaces/{id}/usage"
   | "GET /workspaces/{id}/usage-conformance"
   | "GET /workspaces/{id}/usage-meters"
+  | "GET /workspaces/{id}/usage-rework"
   | "GET /workspaces/{id}/usage-rollup"
   | "GET /workspaces/{id}/usage-routing"
   | "GET /workspaces/{id}/usage-seats"

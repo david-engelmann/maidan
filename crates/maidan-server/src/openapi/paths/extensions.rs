@@ -175,6 +175,22 @@ pub fn get_workspace_usage_routing() {}
 )]
 pub fn get_workspace_usage_seats() {}
 
+/// What review sent back and cost, charged to the model and effort that wrote it
+#[utoipa::path(
+    get,
+    path = "/workspaces/{id}/usage-rework",
+    tag = "workspaces",
+    params(("id" = Uuid, Path, description = "Workspace id"), ReworkParams),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = Rework),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    )
+)]
+pub fn get_workspace_usage_rework() {}
+
 /// List a workspace's withdrawn messages
 #[utoipa::path(
     get,

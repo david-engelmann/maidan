@@ -9943,6 +9943,114 @@
         ],
         "type": "object"
       },
+      "Rework": {
+        "description": "Rework in a workspace, by kind of task, area, model and effort.",
+        "properties": {
+          "groups": {
+            "description": "Most rounds sent back first, then most spent on review.",
+            "items": {
+              "$ref": "#/components/schemas/ReworkGroup"
+            },
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "description": "The window holds more than was read, and the oldest are left out.",
+            "type": "boolean"
+          },
+          "unattributed": {
+            "description": "What `groups` leaves out, in the same order.",
+            "items": {
+              "$ref": "#/components/schemas/UnattributedRework"
+            },
+            "type": "array"
+          },
+          "until": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/WorkspaceId"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "truncated",
+          "groups",
+          "unattributed"
+        ],
+        "type": "object"
+      },
+      "ReworkGroup": {
+        "description": "The rounds one model and effort wrote, for one kind of task in one area.",
+        "properties": {
+          "area": {
+            "description": "The directory, at most two deep, that holds every path in the task's\nfootprint, or the one crate it names. `.` is the repository's root, or\nmore than one area. Absent when the footprint names no place.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effort": {
+            "description": "Absent when the reports did not name an effort.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "The task's kind (`change`, `design`, ...).",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "review_usd_micros": {
+            "description": "What reviewing those rounds cost.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rounds": {
+            "description": "Times work was handed over and a review read it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent_back": {
+            "description": "Rounds a verdict sent back.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "written_usd_micros": {
+            "description": "What the claims that wrote those rounds spent.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "model",
+          "rounds",
+          "sent_back",
+          "review_usd_micros",
+          "written_usd_micros"
+        ],
+        "type": "object"
+      },
       "RiskRollup": {
         "allOf": [
           {
@@ -13873,6 +13981,54 @@
       },
       "UnassignThread": {
         "additionalProperties": false,
+        "type": "object"
+      },
+      "UnattributedReason": {
+        "description": "Why a round cannot be charged to a model and effort.",
+        "enum": [
+          "no_claim",
+          "no_usage",
+          "several_models",
+          "no_change"
+        ],
+        "type": "string"
+      },
+      "UnattributedRework": {
+        "description": "Reviews of one task that no model and effort can be charged with.",
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/UnattributedReason"
+          },
+          "review_usd_micros": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rounds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent_back": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "thread_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadId",
+                "description": "The reviewed task; for `no_change`, the review task itself. Absent when\nthe caller may not read it."
+              }
+            ]
+          }
+        },
+        "required": [
+          "reason",
+          "rounds",
+          "sent_back",
+          "review_usd_micros"
+        ],
         "type": "object"
       },
       "UniqueAttributeKey": {
@@ -43089,6 +43245,88 @@
           }
         ],
         "summary": "The workspace's usage for a UTC month, each meter against the instance's free allowance",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/workspaces/{id}/usage-rework": {
+      "get": {
+        "operationId": "get_workspace_usage_rework",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive start of the reviews read (RFC 3339); omitted, the first.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive end (RFC 3339); omitted, now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rework"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What review sent back and cost, charged to the model and effort that wrote it",
         "tags": [
           "workspaces"
         ]
