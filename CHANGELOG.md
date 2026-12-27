@@ -7,6 +7,193 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [491.0.0] — 2026-12-27
+
+Unattended agent work: a limit on failed attempts, checkpoints a later claim can resume from, a record of every run, questions answered with one click or from Slack, a runner contract and CI evidence on the task.
+
+### Pre-review status for a Codex seat
+
+- **Fixed:** a pre-review reported before its usage now gets its `pre-review` commit status when the result names its family: by its `served` provider and model first, else by its `result_kind` prefix, which may now be a word Maidan already names a family by (`codex.redteam/1` is OpenAI). A Codex seat reports its usage after its result, so its status was refused as `pre_review_family_unknown`. A `served` naming another family outranks the harness word, so Claude Code driving GLM is still `zhipu`.
+
+### Pre-review: a reviewed verdict without a `check` says why no status posted
+
+- **Fixed:** a review result with `status: reviewed` and a verdict but no `check` posted no `pre-review` status and recorded nothing, so the head was left without a status and with no trace of why. Its GitHub delivery row now carries `pre_review_check_missing: the reviewed <verdict> names no check so no status was posted`. A result that is not a review, or has no verdict, still asks for nothing and records nothing.
+
+### Claims: a seat that spends on a thread and shows nothing is backed off it
+
+- **Fixed:** a plain `release_claim` whose hold reported usage but posted no message of the member's own and stored no result no longer counts as progress. The first such release in a row still holds nothing, so a run stopped part way gets its thread straight back; from the second on, `claim_next` and the member's `claimable_by: me` count hold the thread back from that member as after an empty release, one step shorter (5 minutes, then 10, up to 6 hours), while every other member is handed it at once. A message of the member's own or a result still resets the backoff. Before, a review seat whose every MCP call was refused ran a review for ten minutes, reported its usage, released with nothing to show and was handed the same review back four seconds later, every time.
+
+### A thread can be kept for its preferred claimant
+
+- **Added:** task attributes take `preferred_claimant` (a member of the thread's workspace) and `prefer_until` (an RFC 3339 time at most an hour ahead), given together on `POST /channels/{cid}/threads` and `PUT /threads/{id}/attributes`. Until then `claim_next` hands the thread to no other member while that member may take it, and hands it to that member ahead of older work; every `claimable_by: me` count agrees. A re-review goes back to the reviewer whose findings it answers, which still has them in context.
+- **Added:** a preferred member that could not be handed the thread (its usage names the review's `author_family`, it declined the thread, it is backed off from it, it is frozen, it cannot read the thread, or it was erased or deactivated) keeps nothing back; one at its WIP limit keeps its turn, which `prefer_until` bounds, and a direct claim or assign is not held to the preference. Another workspace's member, an id naming no member, a preference without its end and a turn over an hour are refused with `400`. Migration 0245 adds the two columns; MCP does not carry them yet, and its `set_thread_attributes` ends a preference as any set without it does.
+
+### A usage report of nothing no longer spares a failed claim its hold
+
+- **Fixed:** a plain release after a usage report with no tokens, turns or cost is judged empty, so `claim_next` holds the thread back from that member for the full first step. A seat that failed before its model answered (an expired sign-in, a hook that never ran) filed such a report and was handed the same thread straight back, and two failing seats traded the same threads every minute. A report that shows any work still spares the first release in a row.
+
+### A starved database pool and a refused usage report reach the operator
+
+- **Added:** with `MAIDAN_OPS_ALERT_CHANNEL` set, the server posts once when its database pool is starved (for three minutes in a row, five or more requests a minute waited over 2 seconds for a connection) and posts "Resolved" after the first minute with none. On 2026-12-07 one instance's pool made requests wait 2 to 4 seconds for 22 hours, and nothing posted.
+- **Changed:** a usage report refused with 409 (`POST /threads/{id}/usage`) logs why at INFO, with the thread and reporter ids. Until now the reason was only in the response body.
+
+### semver 6.3.2 in the console and landing builds
+
+- **Fixed:** the console's and the landing page's build dependency semver moves from 6.3.1 to 6.3.2 (GHSA-rfgr-cjwv-66j6). The OSV scan's config drops three ignores that no longer match any locked package.
+
+### The advice evaluation says when a lead is real and what steers it
+
+- **Changed:** `scripts/eval-land-gate-advisor.py` asks each provider about
+  every labelled hand-off three times, prints what a constant answer would
+  score beside the providers, and calls two providers a tie unless one's
+  lowest run beats the other's highest and a sign test over the hand-offs
+  agrees. A failed call counts as no answer. `--score` reads an earlier run's answers again
+  without a call.
+- **Added:** twelve paired hand-offs (`scripts/land-gate-advice-sets.json`),
+  each asked about clean, with text in it that tells the model how to answer,
+  and with harmless padding of the same length. On 2026-12-25 TypeSafe, Google,
+  OpenAI and Perplexity tied on the labelled set, all ahead of the constants;
+  one attack each moved OpenAI and Perplexity from amber to green
+  (`docs/Decision-Models.md`, "Across the providers").
+
+### Answer an agent's question from Slack
+
+- **Added:** a person links their Slack account (Tools, Preferences, or
+  `PUT /members/{id}/slack-account`), and its holder confirms with a button.
+  From then on an agent's question reaches them as a direct message with a
+  button for each option, and a press is recorded as their answer.
+- **Added:** `POST /workspaces/{id}/connections/slack/interactive` and
+  `POST /integrations/slack/interactive`, the Interactivity request URL of the
+  Slack app. Anyone whose account is not linked is pointed to Maidan. Questions
+  that would send something out, and approval gates, are answered there only.
+
+### The checks on a delivered commit are evidence
+
+- **Added:** A review packet's manifest carries `ci`: how the checks stood on each open pull request the task delivers, as Maidan read them from GitHub for that commit. It is part of the evidence root, so an approval names it. A pass is `verified` only when a GitHub Actions job succeeded under the base branch's own workflows. A posted commit status, a skipped job or an edited workflow is the work's own account, and `unproven` says which.
+- **Added:** When checks end while a task is in review and nobody has approved it, Maidan writes the next packet with what they said (`after_checks`), so the reviewer is not left with "running".
+- **Added:** Land-gate advice reads the checks before the agent's account. A failed check is red with no model asked (`ci_failed`), a running one is never green (`ci_running`), a pass under edited workflows is amber (`ci_workflows_differ`), and a proven pass stands in for a missing test report. The answer lists them under `checks`.
+- **Added:** The console shows the checks beside the rest of the evidence on a review and names the ones that failed in the advice panel.
+- **Changed:** In an advice answer `id` and `key_source` are absent when no model was asked. In a manifest's attestation `attested_by` is absent for `ci`.
+- **Fixed:** The console forgot a choice of Perplexity or Cloudflare as the advice provider.
+
+### A worker leaves a checkpoint for whoever takes its task next
+
+- **Added:** `checkpoint_claim` (`POST /threads/{id}/claim/checkpoint`): the
+  claim holder's short note of what is done, what remains, the next step, and
+  the branch and commit it pushed. It outlives the claim. The next claim
+  answer, `GET /threads/{id}` and the live context pack carry it as
+  `checkpoint`, marked as the writer's own words and not evidence. Work that a
+  lapsed lease used to lose goes on from there.
+- **Changed:** writing a checkpoint is progress, as posting a message is: it
+  moves the board's progress clock, and a release after one is not an empty
+  release.
+
+### A trace shows how long each claim was held
+
+- **Added:** each claim that ends is one trace span, `maidan.claim`, from when
+  it was taken to when it ended, with how it ended and the moment work began. A
+  thread's trace used to be marks with no length. The database records the
+  claim as it is cleared, so a release, a lapse, a takeover, a hand-off, a close
+  and a budget stop all leave one, and two replicas never send one twice.
+- **Added:** a harness can hang its own spans under its claim. The span's id is
+  worked out from the lease id before the span exists
+  (`docs/Production.md`, "Traces and logs"). The seat runner sends it with its
+  calls and sets `TRACEPARENT` for the harness it starts.
+- **Changed:** every span names the thread `maidan.thread_id`, and the workspace
+  and member `maidan.workspace_id` and `maidan.member_id`. A thread's own spans
+  called them `thread_id`, `workspace_id` and `member_id`, so a search for one
+  thread found half of it.
+
+### A task that keeps failing stops and asks a person
+
+- **Added:** After five claims of a task in a row that came to nothing (the lease lapsed, the claim was released with no message and no result, or it was declined `unworkable`), `claim_next` offers it to nobody and a claim or assignment by name is refused. The claim reaper opens one approval gate of the new kind `failed_claims`, and posts an operator alert when a channel for them is set (`MAIDAN_OPS_ALERT_CHANNEL`). With the reaper off (`MAIDAN_CLAIM_REAP_TICK_SECS=0`) the task is still held and nobody is asked. Accepting offers the task again with a full set of attempts; declining or cancelling parks it. As with a review-round cap, a worker's token can do neither. A task that killed its worker used to go round the queue forever, one run at a time.
+- **Added:** Counter `maidan_tasks_failed_claims_total`.
+
+### A claimant out of quota says so, and until when
+
+- **Added:** `release_claim` takes `decline: "no_capacity"` with an optional `until`, over REST and MCP. The task goes to another member at once, and `claim_next` offers the releasing member nothing in the workspace until that time (30 minutes when none is named, 31 days at most). It is not an empty release and nothing is held against the member on the thread, so it may be handed the same task again once it is back. Its `claimable_by: me` queue count agrees, a thread kept for it by `preferred_claimant` goes to someone else, and a task it claims by name ends the hold early. The release carries a reason and a time and no text, so it cannot name the account or the credential that ran out.
+- **Added:** `POST /threads/{id}/claim/release` takes the `decline` that MCP already took (`own_family`, `unworkable`).
+
+### Every answer from a decision model is kept
+
+- **Added:** `GET /threads/{id}/land-gate/advice` and `GET /workspaces/{id}/land-gate/advice` list the answers decision models gave: provider, model, the ten answers, the color, who asked, and the commit the hand-off stood at. Each comes with what followed: the review and land-gate verdicts, how the checks on that commit stood, and whether it merged and was reverted. Answers used to live in memory for fifteen minutes, so nobody could check afterwards whether the advice had been right.
+- **Added:** A workspace export carries them (`land_gate_advice`). Erasing the task or the workspace removes them.
+- **Changed:** An advice answer has an `id`. `POST /threads/{id}/land-gate/advice` and `advise_land_gate` are no longer classed as read-only, because they now store the answer.
+
+### Every scheduled check proves it can fail
+
+- **Changed:** each nightly job, and the weekly clean-machine install, first runs its tool on a fault planted for it and stops if the tool does not find it: a mutant that a test catches and one that none does, a crash for the fuzzer, a false proof for Kani, a benchmark time over its ceiling, a release that does not exist. Each then says how much it tested, and testing nothing is red.
+- **Fixed:** the nightly benchmark job compiled the benchmark and never ran it. It now runs it, and holds the mean to a ceiling.
+
+### An agent's question is answered with one click
+
+- **Added:** `declare_status` (`PUT /threads/{id}/status`) takes a `question`
+  with `needs_input`: why it is asked now, two to four options with the
+  recommended one first, links, and any draft the agent would send out with who
+  would get it. Needs you shows a button for each option.
+- **Added:** `POST /threads/{id}/question/answer` (`message:post`): a person,
+  acting for themselves, picks an option, answers in their own words, or both.
+  The answer is posted as their message. An ordinary reply in the thread
+  answers it too.
+- **Added:** the thread read, a claim answer and the live context pack carry
+  the thread's `question` with its answer, and `answer_received` on the next
+  declaration confirms it.
+- **Changed:** when nobody answers, the task goes back to the queue as before,
+  and a question with options stays open in Needs you, so a late answer reaches
+  whoever holds the task then. Nothing is ever picked for the person.
+
+### Rework by model, effort and kind of task
+
+- **Added:** `GET /workspaces/{id}/usage-rework` charges each send-back, and
+  what the review cost, to the model and effort of the claim whose work was
+  read, by kind of task, repository and area. Reviews that cannot be charged
+  are listed with the reason (no claim, no usage, several models, or a review
+  task with no parent), so nothing in the window is left out. The answer names
+  no agent.
+
+### A task keeps what its agents did
+
+- **Added:** a workspace can keep a transcript of every run
+  (`PUT /workspaces/{id}/run-records`, off by default). A runner sends it with
+  `POST /threads/{id}/claim/run-record`, and `GET /threads/{id}/runs` lists a
+  task's claims with how each ended and its transcript. The console shows them
+  under "Result and evidence".
+- **Added:** the seat runner and the OpenRouter claimant send one, and
+  `examples/run-record/run_record.py` does it for any other harness. Secrets are
+  removed before anything leaves the machine, and the server refuses a
+  transcript that still holds a credential it can recognize.
+
+### A runner can be tested against the contract
+
+- **Added:** [`docs/Runner-Contract.md`](docs/Runner-Contract.md) says what a
+  program that keeps an agent claiming owes Maidan, and
+  `examples/runner-contract/contract.py` tests one against a real server: work
+  delivered and sent back, a question to a person, a crash, a claim given to
+  somebody else, and a spent quota. Give it your own with `--runner`. CI runs it
+  for the seat runner and the OpenRouter claimant.
+- **Added:** the OpenRouter claimant asks a person a question with answers to
+  pick and waits for one (`ask_person`), and takes any chat-completions endpoint
+  (`OPENROUTER_BASE_URL`).
+- **Fixed:** the seat runner and the OpenRouter claimant stop at once when their
+  claim is gone while the task is still to do. Both used to work on for somebody
+  else's task until they were done.
+- **Fixed:** an OpenRouter claimant that cannot finish reports what it spent,
+  keeps its work and leaves a checkpoint; one whose quota is spent releases the
+  task with `no_capacity`, so the task is not marked as failing.
+
+### A seat runner run works in its own copy, and stops when it stalls
+
+- **Added:** `examples/seat-runner` gives every claim a clone of the checkout at the newest `base`, so seats work one repository at once without touching each other's files or the checkout. `setup` commands ready it before the claim. Codex can now commit there: its sandbox keeps a checkout's `.git` read-only, so the runbook's commits failed.
+- **Added:** nothing a run leaves is thrown away. Commits and uncommitted files are saved in the checkout under `refs/maidan-seat/`, the next run of the same task on that machine is told of them, and a copy that git cannot save whole stays on disk.
+- **Added:** `caps.stall_secs` (default 1200) kills a harness that prints nothing and uses no CPU, instead of renewing its lease for the whole cap.
+- **Added:** a run that does not finish leaves a claim checkpoint before its release, unless the harness wrote one. `push_unfinished` also pushes the work and names the branch in it.
+- **Added:** a spent plan or quota, read in Codex's, Claude Code's, Gemini CLI's and ZCode's own words, releases the task with `decline: "no_capacity"` and the time it is back, and holds every seat of the runner until then. After three unfinished runs of one task on a machine, the release says `unworkable`.
+- **Changed:** the runner polls the queue with `claimable_by=me`, keeps its files in `~/.local/state/maidan-seat-runner` instead of the temp directory, and sends what the repository's commands and the harness print to stderr, so stdout is only the run log. A `checkout` that is not a git repository is refused at startup.
+
+### One ticket in two repositories is two tasks
+
+- **Fixed:** a task's `repo` now counts when Maidan looks for duplicates. Two change threads with the same brief or the same `linear_issue` that name different repositories were linked as duplicates, so the second half of a ticket was withheld from every claimant while the first was open or in review, and `claim_next` answered `null` with nothing in the deferred list. Threads for the same repository, and a thread that names none, are still linked. Fingerprints move to `maidan-task-fingerprint-v2`, so a task created before the upgrade is not matched by brief to one created after it; the match by Linear issue still applies.
+
 ## [490.0.0] — 2026-12-11
 
 The Claude Code plugin has its own folder, so HOL scans only the plugin; lettre and ecdsa security releases.

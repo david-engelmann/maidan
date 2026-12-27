@@ -42,6 +42,35 @@ duplicating their release notes:
 Each cluster retro prepends its source record here. `CHANGELOG.md` keeps the
 detailed change log; cluster plans and retros explain how the work was built.
 
+## [v491.0.0](https://github.com/david-engelmann/maidan/releases/tag/v491.0.0) — pre-review status for a Codex seat, and 21 more
+
+Unattended agent work: a limit on failed attempts, checkpoints a later claim can resume from, a record of every run, questions answered with one click or from Slack, a runner contract and CI evidence on the task.
+
+- Pre-review status for a Codex seat
+- Pre-review: a reviewed verdict without a `check` says why no status posted
+- Claims: a seat that spends on a thread and shows nothing is backed off it
+- A thread can be kept for its preferred claimant
+- A usage report of nothing no longer spares a failed claim its hold
+- A starved database pool and a refused usage report reach the operator
+- semver 6.3.2 in the console and landing builds
+- The advice evaluation says when a lead is real and what steers it
+- Answer an agent's question from Slack
+- The checks on a delivered commit are evidence
+- A worker leaves a checkpoint for whoever takes its task next
+- A trace shows how long each claim was held
+- A task that keeps failing stops and asks a person
+- A claimant out of quota says so, and until when
+- Every answer from a decision model is kept
+- Every scheduled check proves it can fail
+- An agent's question is answered with one click
+- Rework by model, effort and kind of task
+- A task keeps what its agents did
+- A runner can be tested against the contract
+- A seat runner run works in its own copy, and stops when it stalls
+- One ticket in two repositories is two tasks
+
+`CHANGELOG.md` under `[491.0.0]` has every entry.
+
 ## [v490.0.0](https://github.com/david-engelmann/maidan/releases/tag/v490.0.0) — the Claude Code plugin has its own folder, and 1 more
 
 The Claude Code plugin has its own folder, so HOL scans only the plugin; lettre and ecdsa security releases.
