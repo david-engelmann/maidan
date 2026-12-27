@@ -26,6 +26,7 @@ import {
   type Need,
   type RowState,
 } from "../core/needs.ts";
+import type { ThreadQuestion } from "../core/api.gen.ts";
 import { convHash } from "../core/threads.ts";
 import { say, sayError } from "../core/notices.ts";
 import { useNeeds } from "../hooks/useNeeds.ts";
@@ -287,6 +288,7 @@ const SENDING: Record<Ask, string> = {
   decline: "Declining…",
   unblock: "Unblocking…",
   close: "Closing…",
+  answer: "Sending your answer…",
 };
 
 const CONFIRM: Partial<Record<Ask, string>> = {
@@ -370,11 +372,12 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
     if (answered && selected) onAdvance();
   }, [answered]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const question = item.question ?? null;
   const busy = state.phase === "sending" || state.phase === "done";
   const ownerOnly = item.kind === "unassigned_review" && owner.owns;
 
   const run = useCallback(
-    async (ask: Ask, words: string) => {
+    async (ask: Ask, words: string, option?: number) => {
       hold(item, true);
       // An approval shows as done at once and is put back if the server says no.
       const optimistic = ask === "approve" || ask === "approve_note";
@@ -406,6 +409,11 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
           await api.close(tid);
           setState({ phase: "done", text: "Closed ✓", tone: "ok", closable: false });
           say("Task closed");
+        } else if (ask === "answer") {
+          if (!question) throw new Error("This question is no longer open");
+          await api.answerQuestion(question, option === undefined ? { text: words } : { option });
+          setState({ phase: "done", text: option === undefined ? "Answered ✓" : `Answered: ${question.options[option].label}`, tone: "ok", closable: false });
+          say("Answered");
         }
         setNote("");
       } catch (e) {
@@ -413,7 +421,7 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
         sayError(e, "That did not go through");
       }
     },
-    [api, gate, hold, item, root, tid],
+    [api, gate, hold, item, question, root, tid],
   );
 
   const start = useCallback(
@@ -431,7 +439,7 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
         ?? (activeControl && activeControl !== "pick" ? activeControl : null)
         ?? askBtn?.getAttribute("data-need-control")
         ?? null;
-      if (ask === "approve_note" || ask === "request_changes" || ask === "decline") setState({ phase: "note", ask });
+      if (ask === "approve_note" || ask === "request_changes" || ask === "decline" || ask === "answer") setState({ phase: "note", ask });
       else setState({ phase: "confirm", ask });
     },
     [busy],
@@ -624,6 +632,7 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
         {lines.map((l) => (
           <p key={l} className="need-line">{l}</p>
         ))}
+        {question && <QuestionBlock question={question} pick={state.phase === "idle" ? (i) => void run("answer", "", i) : null} />}
         {isReview && tid && <EvidenceBlock read={packet} items={items} retry={() => setAttempt((a) => a + 1)} />}
         {isReview && tid && selected && <ReviewContext tid={tid} shas={packet?.state === "ready" ? (packet.packet.manifest?.artifacts ?? []) : []} />}
         {isReview && tid && <a className="ev-open" href={convHash({ kind: "task", id: tid })}>Open full thread</a>}
@@ -654,7 +663,7 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
               <textarea id={`note-${needKey(item)}`} ref={noteRef} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
               <div className="need-actions">
                 <button type="button" className="btn" onClick={cancel}>Cancel</button>
-                <button type="submit" className={`btn ${state.ask === "approve_note" ? "go" : "stop"}`} disabled={NOTE_ASK[state.ask].required && !note.trim()}>
+                <button type="submit" className={`btn ${state.ask === "approve_note" || state.ask === "answer" ? "go" : "stop"}`} disabled={NOTE_ASK[state.ask].required && !note.trim()}>
                   {NOTE_ASK[state.ask].send}
                 </button>
               </div>
@@ -705,13 +714,51 @@ function NeedRow({ item, primary, selected, onSelect, onAdvance, gate, me, api, 
                 <a className="btn" href={convHash({ kind: "task", id: tid })}>Open the thread</a>
               ) : null)}
             {item.kind === "blocked" && <button type="button" className="btn go" data-need-control="unblock" onClick={(e) => start("unblock", e.currentTarget)}>Unblock</button>}
+            {question && <button type="button" className="btn" data-need-control="answer" onClick={(e) => start("answer", e.currentTarget)}>Answer in your own words</button>}
             {item.kind === "question" && tid && (
-              <a className="btn go" href={convHash({ kind: "task", id: tid })}>Answer in the thread</a>
+              <a className={question ? "btn text" : "btn go"} href={convHash({ kind: "task", id: tid })}>{question ? "Open the thread" : "Answer in the thread"}</a>
             )}
           </div>
         )}
       </motion.div>
     </motion.li>
+  );
+}
+
+/**
+ * An agent's question: why it is asked now, what to read, what would be sent
+ * and to whom, and one button for each way to answer. A link shows its whole
+ * address, because an agent wrote it.
+ */
+function QuestionBlock({ question, pick }: { question: ThreadQuestion; pick: ((option: number) => void) | null }) {
+  return (
+    <div className="need-question">
+      <p className="need-line">{question.why_now}</p>
+      {question.links?.map((href) => (
+        <a key={href} className="q-link" href={href} target="_blank" rel="noreferrer noopener">{href}</a>
+      ))}
+      {question.draft && (
+        <figure className="q-draft">
+          <figcaption>Draft, not sent. To <strong>{question.draft.to}</strong></figcaption>
+          <blockquote>{question.draft.text}</blockquote>
+        </figure>
+      )}
+      <ul className="q-options" aria-label="Ways to answer">
+        {question.options.map((o, i) => (
+          <li key={o.label}>
+            <button type="button" className={`btn ${i === 0 ? "go" : ""}`} data-need-control={`option-${i}`} disabled={!pick} onClick={() => pick?.(i)}>
+              {o.label}
+            </button>
+            {(i === 0 || o.detail) && (
+              <p>
+                {i === 0 && <strong>The agent recommends this. </strong>}
+                {o.detail}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

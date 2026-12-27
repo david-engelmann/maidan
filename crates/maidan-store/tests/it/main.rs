@@ -527,6 +527,9 @@ mod rework;
 #[path = "../room_lsn.rs"]
 mod room_lsn;
 
+#[path = "../run_records.rs"]
+mod run_records;
+
 #[path = "../schema_parity.rs"]
 mod schema_parity;
 
@@ -661,6 +664,9 @@ mod thread_priorities;
 
 #[path = "../thread_priority_dispatch.rs"]
 mod thread_priority_dispatch;
+
+#[path = "../thread_questions.rs"]
+mod thread_questions;
 
 #[path = "../thread_results.rs"]
 mod thread_results;

@@ -286,6 +286,18 @@ pub struct AcknowledgeClaim {
     pub claim_lease_id: uuid::Uuid,
 }
 
+/// Keep a transcript of what the agent did under a claim the caller holds or
+/// held.
+/// Remove secrets before sending it: the server refuses only the token it came
+/// with and the shapes its credential guard knows.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeepRunRecord {
+    pub claim_lease_id: uuid::Uuid,
+    /// UTF-8 text, at most 1 MiB. Cut the middle out of a longer one.
+    pub transcript: String,
+}
+
 /// Leave a note of where the work stands for whoever holds the task next. The
 /// current holder presents its fencing token. Send the whole checkpoint each
 /// time: it replaces the last one, and a field left out is empty.
@@ -1123,6 +1135,27 @@ pub struct SetThreadBlock {
 pub struct DeclareStatusRequest {
     pub status: DeclaredStatus,
     pub note: String,
+    /// With `needs_input`: why now, the ways to answer, links and any draft.
+    /// The note is the question.
+    #[serde(default)]
+    pub question: Option<maidan_types::QuestionAsk>,
+    /// With any other status: the question whose answer the caller has read.
+    #[serde(default)]
+    pub answer_received: Option<maidan_types::QuestionId>,
+}
+
+/// Body for `POST /threads/:id/question/answer`: an option, the person's own
+/// words, or both.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerQuestionRequest {
+    /// The question the person was shown.
+    pub question_id: maidan_types::QuestionId,
+    /// Its place in the question's `options`, from 0.
+    #[serde(default)]
+    pub option: Option<u8>,
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// Body for `PUT /threads/:id/wait` — set a wait timer. On `wait_until` the

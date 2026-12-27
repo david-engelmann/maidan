@@ -472,6 +472,13 @@ const ROWS: &[Row] = &[
         &["submit_plan", "amend_plan"],
     ),
     row(
+        "answer_received",
+        IdCheck::Exempt(
+            "only confirms the question on the call's own thread_id; any other conflicts",
+        ),
+        &["declare_status"],
+    ),
+    row(
         "usage_report_id",
         IdCheck::Exempt("an idempotency key the caller chooses, not an entity"),
         &["report_usage"],

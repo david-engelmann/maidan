@@ -106,6 +106,48 @@ async fn an_unanswered_wait_returns_the_thread_to_the_queue(store: Arc<dyn Store
     assert!(sweep(store.as_ref()).await.is_empty());
 }
 
+/// Nobody answers for the person: the wait ends, the question does not, and
+/// the answer that comes later is there for whoever holds the task then.
+async fn a_timeout_leaves_the_question_open_and_unanswered(store: Arc<dyn Store>) {
+    let room = room(store.as_ref(), "late").await;
+    let thread = task(store.as_ref(), &room, "migrate").await;
+    waiting_on(store.as_ref(), &room, thread, DeclaredStatus::Working).await;
+    let option = |label: &str| QuestionOption {
+        label: label.into(),
+        detail: None,
+    };
+    let ask = QuestionAsk {
+        why_now: "the migration runs next".into(),
+        options: vec![option("Keep v1"), option("Move to v2")],
+        links: Vec::new(),
+        draft: None,
+    };
+    let asked = store
+        .declare_thread_status_with(
+            thread,
+            DeclaredStatus::NeedsInput,
+            "Which schema?".into(),
+            room.worker,
+            Some(QuestionStep::Ask(ask)),
+        )
+        .await
+        .unwrap()
+        .0
+        .question
+        .unwrap();
+    tick().await;
+    assert_eq!(sweep(store.as_ref()).await.len(), 1);
+
+    let back = store.get_thread(thread).await.unwrap();
+    assert_eq!(back.assignee_id, None, "the task is in the queue again");
+    assert!(store.get_thread_status(thread).await.unwrap().is_none());
+    let still = store.get_thread_question(thread).await.unwrap().unwrap();
+    assert_eq!(still, asked, "open, and nothing was picked");
+    let workspace = store.get_member(room.worker).await.unwrap().workspace_id;
+    let open = store.list_open_thread_questions(workspace).await.unwrap();
+    assert_eq!(open.len(), 1, "the person still sees it");
+}
+
 async fn only_a_holders_unanswered_wait_on_a_person_counts(store: Arc<dyn Store>) {
     let room = room(store.as_ref(), "kinds").await;
     let mut held = Vec::new();
@@ -209,6 +251,7 @@ macro_rules! on_both_backends {
 }
 
 on_both_backends!(
+    a_timeout_leaves_the_question_open_and_unanswered,
     an_unanswered_wait_returns_the_thread_to_the_queue,
     only_a_holders_unanswered_wait_on_a_person_counts,
 );

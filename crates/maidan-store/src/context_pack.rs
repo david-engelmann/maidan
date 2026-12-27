@@ -108,6 +108,7 @@ async fn build_live(
     // Also the live pack only: a checkpoint replaces the last, so an earlier
     // one is gone.
     thread.checkpoint = store.get_claim_checkpoint(thread_id).await?;
+    thread.question = store.get_thread_question(thread_id).await?;
     let channel = store.get_channel(thread.channel_id).await?;
     let workspace_id = channel.workspace_id;
     let page = store

@@ -125,7 +125,7 @@ pub(crate) async fn refuse_growth_past_stored_bytes(
 /// key-share lock on the thread, which an archive's `UPDATE` does not wait
 /// for, so without `FOR UPDATE` an archive could commit between a check made
 /// before the insert and the insert itself.
-async fn refuse_post_in_tx(
+pub(super) async fn refuse_post_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     thread_id: ThreadId,
 ) -> Result<(), StoreError> {
@@ -278,7 +278,7 @@ pub async fn record_bridge_receipt(
 /// The insert, its `MessagePosted` event and the thread's activity clock, on
 /// a caller's transaction. `provenance` is `None` for every post but bridge
 /// ingress: no member's post reaches the origin columns.
-async fn insert_with_event_in_tx(
+pub(super) async fn insert_with_event_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     keys: &ContentKeyring,
     new: NewMessage,

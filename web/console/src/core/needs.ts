@@ -3,6 +3,7 @@
 // of tools.js, with the DOM taken out. Fetch is passed in, so it is tested.
 import { guarded, apiPath, headers, failure, keepAuth, ApiError, uiPath, writeInit, type CredentialMode, type Credentials } from "./api.ts";
 import type { Checks } from "./advice.ts";
+import type { ThreadQuestion } from "./api.gen.ts";
 import { BOARD_KINDS, type Fetch } from "./board.ts";
 import { formatBytes } from "./tools.ts";
 
@@ -17,6 +18,8 @@ export type WaitingItem = {
   message_id?: string | null;
   summary: string;
   detail?: string | null;
+  /** An agent's question with the ways to answer it. */
+  question?: ThreadQuestion | null;
   since: string;
   age_secs: number;
   overdue?: boolean;
@@ -240,19 +243,21 @@ export function movesNeeds(kind: string | undefined): boolean {
 }
 
 /** What a row is doing. One thing at a time, so a second tap cannot race the first. */
-export type Ask = "approve" | "approve_note" | "request_changes" | "decline" | "accept" | "unblock" | "close";
+export type Ask = "approve" | "approve_note" | "request_changes" | "decline" | "accept" | "unblock" | "close" | "answer";
+export type NoteAsk = "approve_note" | "request_changes" | "decline" | "answer";
 export type RowState =
   | { phase: "idle" }
   | { phase: "confirm"; ask: Ask }
-  | { phase: "note"; ask: "approve_note" | "request_changes" | "decline" }
+  | { phase: "note"; ask: NoteAsk }
   | { phase: "sending"; ask: Ask }
   | { phase: "done"; text: string; tone: "ok" | "no"; closable: boolean; pending?: boolean }
   | { phase: "error"; message: string };
 
 /** Which asks need words, and whether the words are required. */
-export const NOTE_ASK: Record<"approve_note" | "request_changes" | "decline", { prompt: string; required: boolean; send: string }> = {
+export const NOTE_ASK: Record<NoteAsk, { prompt: string; required: boolean; send: string }> = {
   request_changes: { prompt: "What should change? The agent reads this.", required: true, send: "Send back" },
   approve_note: { prompt: "Anything the agent should know? Optional.", required: false, send: "Approve" },
+  answer: { prompt: "Your answer. The agent reads this.", required: true, send: "Send answer" },
   decline: { prompt: "Why decline? Optional. The agent reads this.", required: false, send: "Decline" },
 };
 
@@ -393,6 +398,11 @@ export class NeedsApi {
     const res = await this.fetchFn(`${c.base}/auth/approval-confirmations/confirm`, init);
     if (res.status === 401 && c.pastedToken.trim() && !c.tokenSession) keepAuth(res);
     if (!res.ok) await fail(res, this.mode());
+  }
+
+  /** Answer an agent's question with one of its options, or in words. */
+  async answerQuestion(q: ThreadQuestion, answer: { option: number } | { text: string }): Promise<void> {
+    await this.write(apiPath(this.creds(), `/threads/${q.thread_id}/question/answer`), "POST", { question_id: q.id, ...answer });
   }
 
   async unblock(threadId: string): Promise<void> {

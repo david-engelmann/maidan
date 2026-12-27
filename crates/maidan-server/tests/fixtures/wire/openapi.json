@@ -522,6 +522,35 @@
         ],
         "type": "object"
       },
+      "AnswerQuestionRequest": {
+        "additionalProperties": false,
+        "description": "Body for `POST /threads/:id/question/answer`: an option, the person's own\nwords, or both.",
+        "properties": {
+          "option": {
+            "description": "Its place in the question's `options`, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "question_id": {
+            "$ref": "#/components/schemas/QuestionId",
+            "description": "The question the person was shown."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "question_id"
+        ],
+        "type": "object"
+      },
       "ApiTokenId": {
         "format": "uuid",
         "type": "string"
@@ -1775,6 +1804,16 @@
         ],
         "type": "object"
       },
+      "ClaimEnd": {
+        "description": "How a claim ended.",
+        "enum": [
+          "released",
+          "lapsed",
+          "taken",
+          "closed"
+        ],
+        "type": "string"
+      },
       "ClaimLeaseId": {
         "format": "uuid",
         "type": "string"
@@ -2453,6 +2492,17 @@
           "prefix_sha256": {
             "description": "SHA-256 of the prefix's compact JSON, hex.",
             "type": "string"
+          },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question on the task and its answer, if a person gave one. In the\ntail, and absent from an as-of pack, for the same reasons."
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/ThreadState"
@@ -5155,6 +5205,25 @@
           "unsettled"
         ],
         "type": "string"
+      },
+      "KeepRunRecord": {
+        "additionalProperties": false,
+        "description": "Keep a transcript of what the agent did under a claim the caller holds or\nheld.\nRemove secrets before sending it: the server refuses only the token it came\nwith and the shapes its credential guard knows.",
+        "properties": {
+          "claim_lease_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "transcript": {
+            "description": "UTF-8 text, at most 1 MiB. Cut the middle out of a longer one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_lease_id",
+          "transcript"
+        ],
+        "type": "object"
       },
       "KindCensus": {
         "description": "EventKind distribution for a workspace (optionally narrowed to a channel\nor thread). Zero-count kinds are omitted; [`KindCensus::total`] is the\ndenominator.",
@@ -7876,6 +7945,24 @@
         ],
         "type": "object"
       },
+      "OutgoingDraft": {
+        "additionalProperties": false,
+        "description": "Something the agent would send out, shown in full before the person\nanswers. Maidan does not send it.",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "description": "Who would get it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "type": "object"
+      },
       "PackElision": {
         "description": "An auditable record of the messages a context pack dropped to fit its token\nbudget. The pack keeps the thread's opening message (framing) and its\nmost-recent tail; the elided middle is summarized here, so the omission is\nvisible in the response and recoverable (page from `first_elided_id`, or\nrefetch the thread without a budget).",
         "properties": {
@@ -8737,6 +8824,128 @@
       "PushSubscriptionId": {
         "format": "uuid",
         "type": "string"
+      },
+      "QuestionAnswer": {
+        "description": "What the person said.",
+        "properties": {
+          "answered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "answered_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberId"
+              }
+            ]
+          },
+          "label": {
+            "description": "The chosen option's label, so nobody has to count.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageId",
+                "description": "The message that holds the answer, in the person's name. Their own\nwords are there and nowhere else."
+              }
+            ]
+          },
+          "option": {
+            "description": "The option chosen, as its place in `options` from 0. Absent when the\nperson answered in their own words only.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "received_at": {
+            "description": "When a holder of the task said it has the answer.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "answered_at"
+        ],
+        "type": "object"
+      },
+      "QuestionAsk": {
+        "additionalProperties": false,
+        "description": "What a question holds beside its one line.",
+        "properties": {
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutgoingDraft"
+              }
+            ]
+          },
+          "links": {
+            "description": "What the person may want to read first: `http` or `https`, at most 5.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "options": {
+            "description": "Two to four, the one the agent recommends first.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "type": "array"
+          },
+          "why_now": {
+            "description": "Why it cannot wait, or what it holds up.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "why_now",
+          "options"
+        ],
+        "type": "object"
+      },
+      "QuestionId": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "QuestionOption": {
+        "additionalProperties": false,
+        "description": "One way to answer.",
+        "properties": {
+          "detail": {
+            "description": "What choosing it means.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "What the button says, at most 75 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
       },
       "QueueClaimer": {
         "description": "Whose `claim_next` a workspace queue count is read for. `me` narrows every\ncount to the threads `claim_next` could hand the caller: on top of the\nrepository, engine and kind filters, a review whose change the caller's\nmodel family wrote, a thread the caller declined as its own family's, one\nthat needs a skill the caller lacks, and every thread while the caller is\nfrozen are left out. A seat that wakes only for its own `ready` then never\nwakes for work `claim_next` would not give it.",
@@ -10155,6 +10364,28 @@
           "claimed",
           "working",
           "blocked"
+        ],
+        "type": "object"
+      },
+      "RunRecord": {
+        "description": "The transcript kept for one claim. `GET /artifacts/{sha256}` answers it to\nwhoever may read the thread.",
+        "properties": {
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "size_bytes",
+          "recorded_at"
         ],
         "type": "object"
       },
@@ -12518,6 +12749,17 @@
               }
             ]
           },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question an agent asked a person here, with the answer once there\nis one. Read where `checkpoint` is, so whoever holds the task when the\nanswer comes has it."
+              }
+            ]
+          },
           "stalled": {
             "description": "System-computed and never declarable: the holder has shown no progress\nfor `MAIDAN_STALL_SECS` and has not said it is waiting. Set by the\nboard's reads from [`Thread::last_progress_at`].",
             "type": "boolean"
@@ -13124,6 +13366,54 @@
         ],
         "type": "object"
       },
+      "ThreadQuestion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/QuestionAsk"
+          },
+          {
+            "properties": {
+              "answer": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/QuestionAnswer",
+                    "description": "Absent while nobody has answered."
+                  }
+                ]
+              },
+              "asked_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "asked_by": {
+                "$ref": "#/components/schemas/MemberId"
+              },
+              "id": {
+                "$ref": "#/components/schemas/QuestionId"
+              },
+              "question": {
+                "description": "The question itself, one line.",
+                "type": "string"
+              },
+              "thread_id": {
+                "$ref": "#/components/schemas/ThreadId"
+              }
+            },
+            "required": [
+              "id",
+              "thread_id",
+              "question",
+              "asked_by",
+              "asked_at"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The question on a task and, once a person answered, the answer."
+      },
       "ThreadRequiredSkill": {
         "description": "A skill a task (thread) requires. A task is claimable by a member only if\nevery required skill is one the member has declared.",
         "properties": {
@@ -13307,6 +13597,60 @@
           "max_rounds",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "ThreadRun": {
+        "description": "One claim of a thread, from when it was taken to how it ended.",
+        "properties": {
+          "acknowledged_at": {
+            "description": "When the holder said it had started. Absent when it never did.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_as": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClaimEnd"
+              }
+            ]
+          },
+          "ended_at": {
+            "description": "Absent while the claim is still held.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "member_id": {
+            "$ref": "#/components/schemas/MemberId"
+          },
+          "record": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RunRecord",
+                "description": "The transcript, when the holder left one and it was not erased since."
+              }
+            ]
+          }
+        },
+        "required": [
+          "member_id",
+          "claimed_at"
         ],
         "type": "object"
       },
@@ -14548,6 +14892,17 @@
           "overdue": {
             "type": "boolean"
           },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThreadQuestion",
+                "description": "The question in full, when the agent gave the ways to answer it."
+              }
+            ]
+          },
           "since": {
             "format": "date-time",
             "type": "string"
@@ -15308,6 +15663,19 @@
         },
         "required": [
           "review_children"
+        ],
+        "type": "object"
+      },
+      "WorkspaceRunRecords": {
+        "additionalProperties": false,
+        "description": "Whether a workspace keeps run records, read and set by\n`/workspaces/{id}/run-records`.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -28288,6 +28656,101 @@
         ]
       }
     },
+    "/threads/{id}/claim/run-record": {
+      "post": {
+        "operationId": "keep_run_record",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepRunRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunRecord"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Keep a transcript of a claim the caller holds or held",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/threads/{id}/close-abandoned": {
       "post": {
         "description": "Closes an open or in-review thread as a duplicate, abandoned, or\nsuperseded. Allowed for the thread's producer, its claim holder, or a\nmaintainer. A thread with a result keeps every landing gate; a thread\nwith no result skips the review gates. A duplicate records a\n`duplicates` reference to `duplicate_of`; a superseded thread records\n`duplicate_of supersedes` it. Each open dependent of a duplicate or\nsuperseded thread then depends on `duplicate_of` instead and gets a\nnotice, unless the move would make a cycle; an abandoned thread's\ndependents keep waiting. Audited as `thread.close_abandoned`.\n\nA superseded thread with `duplicate_of` hands the open pull requests the\nchange flow opened for it (not a watched or session-registered one) to\n`duplicate_of`: they stay open and in the merge queue, and that thread's\nrounds deliver to them and its cancel withdraws them. Each move is\naudited as `thread.pull_handed_off` and noticed on both threads. It is\nrefused (409, naming the pull request) when `duplicate_of` is not open or\nin review, or already tracks an open pull request in the same\nrepository. Every other close withdraws the pull requests: out of the\nmerge queue, then closed with a comment naming the reason.",
@@ -31907,6 +32370,102 @@
         ]
       }
     },
+    "/threads/{id}/question/answer": {
+      "post": {
+        "description": "A person answers the question an agent asked on the thread: `option` picks\none of its `options` by place, from 0; `text` is their own words; either\nor both. The answer is posted on the thread as the person's message, the\nagent's wait ends, and the thread's `question` carries the answer to\nwhoever holds the task. Only a person acting for themselves answers. A\nquestion that was taken back, replaced or already answered gets 409.",
+        "operationId": "answer_thread_question",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerQuestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadQuestion"
+                }
+              }
+            },
+            "description": "The question with its answer"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Answer an agent's question",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/threads/{id}/required-skills": {
       "get": {
         "operationId": "list_thread_required_skills",
@@ -33115,6 +33674,71 @@
         "summary": "List every verdict submitted on a thread",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/threads/{id}/runs": {
+      "get": {
+        "operationId": "list_thread_runs",
+        "parameters": [
+          {
+            "description": "Thread id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ThreadRun"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Every claim of the thread, newest first, with the transcript each left",
+        "tags": [
+          "threads"
         ]
       }
     },
@@ -41829,6 +42453,161 @@
           }
         ],
         "summary": "Get a producer run's occupancy",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/workspaces/{id}/run-records": {
+      "get": {
+        "operationId": "get_workspace_run_records",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRunRecords"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Whether the workspace keeps run records",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "operationId": "set_workspace_run_records",
+        "parameters": [
+          {
+            "description": "Workspace id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 255 visible ASCII characters, scoped to the caller. A retry with the same key and request gets the first response back with `Idempotent-Replayed: true` instead of running again; kept 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRunRecords"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRunRecords"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/IdempotencyKeyReused"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Overloaded"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn run records on or off: whether a runner keeps a transcript of each claim",
         "tags": [
           "workspaces"
         ]

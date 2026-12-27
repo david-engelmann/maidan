@@ -5,11 +5,14 @@
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::{ClaimLeaseId, MemberId, ThreadId, WorkspaceId};
 
 /// How a claim ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum ClaimEnd {
     /// The holder let go, a review sent the task back, or the claim was
     /// stopped: the task went back to the queue.

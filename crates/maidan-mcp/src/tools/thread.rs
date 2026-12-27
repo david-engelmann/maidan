@@ -636,8 +636,7 @@ pub(super) async fn claim_thread(
     if let Some(stored) = stored {
         server.publish_stored(&stored).await;
     }
-    result.thread.checkpoint =
-        crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
+    crate::claim_lease::attach_handover(server.store.as_ref(), &mut result.thread).await;
     Ok(content_json(&result))
 }
 
@@ -1099,13 +1098,19 @@ struct DeclareStatusArgs {
     thread_id: uuid::Uuid,
     status: DeclaredStatus,
     note: String,
+    #[serde(default)]
+    question: Option<maidan_types::QuestionAsk>,
+    #[serde(default)]
+    answer_received: Option<maidan_types::QuestionId>,
 }
 
 /// Declare the agent's self-reported status on a thread: `working`,
 /// `needs_input`, `needs_review`, `blocked`, or `done`, with a one-sentence
 /// note. By the claim holder or owner; `stalled` is refused (system-computed
 /// only). Supersedes any prior declaration. Appends `StatusDeclared`.
-/// `thread:transition`; thread access enforced pre-dispatch.
+/// `needs_input` may carry a question with options, and any other status the
+/// confirmation of its answer. `thread:transition`; thread access enforced
+/// pre-dispatch.
 pub(super) async fn declare_status(
     server: &crate::server::McpServer,
     auth: &AuthContext,
@@ -1116,12 +1121,20 @@ pub(super) async fn declare_status(
     // and the type has no Stalled variant, so this is enforced by construction.
     // Validate the note is one sentence (non-empty, no newlines).
     let note = maidan_types::status_note(&a.note).map_err(McpError::InvalidParams)?;
-    let (declaration, stored) = server
+    let step = maidan_types::QuestionStep::read(a.status, a.question, a.answer_received)
+        .map_err(McpError::InvalidParams)?;
+    let (declared, stored) = server
         .store
-        .declare_thread_status(ThreadId(a.thread_id), a.status, note, auth.member_id())
+        .declare_thread_status_with(
+            ThreadId(a.thread_id),
+            a.status,
+            note,
+            auth.member_id(),
+            step,
+        )
         .await?;
     server.publish_stored(&stored).await;
-    Ok(content_json(&declaration))
+    Ok(content_json(&declared))
 }
 
 /// How many writes the thread's content has seen. Twin of
@@ -1564,8 +1577,7 @@ async fn publish_claim(
             // Added after the pin, so the pin stays the hash of the row the
             // store returned.
             claimed.thread.attributes = claim_attributes(server.store.as_ref(), thread_id).await;
-            claimed.thread.checkpoint =
-                crate::claim_lease::last_checkpoint(server.store.as_ref(), thread_id).await;
+            crate::claim_lease::attach_handover(server.store.as_ref(), &mut claimed.thread).await;
             Ok(content_json(&claimed))
         }
     }

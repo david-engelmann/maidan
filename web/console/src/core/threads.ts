@@ -393,7 +393,30 @@ export type EvidenceEntry = {
   packet?: { requested_by?: string; thread_version?: number; evidence_root?: string; self_reported_only?: boolean; after_checks?: boolean };
 };
 export type Evidence = { entries?: EvidenceEntry[]; evidence_changed_since_review?: boolean };
-export type TaskFacts = { result: TaskResult | null; deps: Dependencies | null; evidence: Evidence | null; records: EvidenceRecord[] | null };
+/** One claim of the task, and the transcript its holder left, if it left one. */
+export type TaskRun = {
+  member_id: string;
+  claimed_at: string;
+  ended_at?: string;
+  ended_as?: "released" | "lapsed" | "taken" | "closed";
+  record?: { sha256: string; size_bytes: number; recorded_at: string };
+};
+export type TaskFacts = { result: TaskResult | null; deps: Dependencies | null; evidence: Evidence | null; records: EvidenceRecord[] | null; runs: TaskRun[] | null };
+
+const RUN_ENDS: Record<string, string> = {
+  released: "let go",
+  lapsed: "stopped answering",
+  taken: "handed to somebody else",
+  closed: "the task closed",
+};
+
+/** One run in words: who, from when to when, and how it ended. */
+export function runLine(run: TaskRun, name: (id: string | undefined) => string): string {
+  const from = `${name(run.member_id)}, ${clockTime(run.claimed_at)}`;
+  if (!run.ended_at) return `${from}, still at it`;
+  const how = run.ended_as ? RUN_ENDS[run.ended_as] : undefined;
+  return `${from} to ${clockTime(run.ended_at)}${how ? `, ${how}` : ""}`;
+}
 
 const short = (h: string | undefined) => (h ? `${h.slice(0, 12)}…` : "");
 
@@ -488,13 +511,14 @@ export class ThreadsApi {
 
   /** Result, dependencies and evidence for a task; each part is optional. */
   async facts(threadId: string): Promise<TaskFacts> {
-    const [result, deps, evidence, records] = await Promise.all([
+    const [result, deps, evidence, records, runs] = await Promise.all([
       this.soft<TaskResult>(`/threads/${threadId}/result`),
       this.soft<Dependencies>(`/threads/${threadId}/dependencies`),
       this.soft<Evidence>(`/threads/${threadId}/evidence`),
       this.records(threadId),
+      this.soft<TaskRun[]>(`/threads/${threadId}/runs`),
     ]);
-    return { result, deps, evidence, records };
+    return { result, deps, evidence, records, runs };
   }
 
   /**
@@ -505,6 +529,11 @@ export class ThreadsApi {
   async records(threadId: string): Promise<EvidenceRecord[] | null> {
     if (bearerRefusal(this.creds())) return null;
     return this.soft<EvidenceRecord[]>(`/threads/${threadId}/evidence-records`);
+  }
+
+  /** Where the browser opens an artifact the reader may read. */
+  artifactHref(sha: string): string {
+    return apiPath(this.creds(), `/artifacts/${encodeURIComponent(sha)}`);
   }
 
   /** Adds a record. Bearer only, like the route; refused drafts never go out. */

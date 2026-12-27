@@ -497,6 +497,10 @@ pub struct ContextTail {
     /// today's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<crate::ClaimCheckpoint>,
+    /// The question on the task and its answer, if a person gave one. In the
+    /// tail, and absent from an as-of pack, for the same reasons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<crate::ThreadQuestion>,
 }
 
 impl ContextTail {
@@ -523,6 +527,7 @@ impl ContextTail {
             notices: thread.notices.clone(),
             ci: thread.ci.clone(),
             checkpoint: thread.checkpoint.clone(),
+            question: thread.question.clone(),
         }
     }
 }
@@ -1006,6 +1011,7 @@ mod tests {
             stalled: false,
             human_wait: None,
             checkpoint: None,
+            question: None,
             notices: Vec::new(),
             plan_state: None,
             withheld: None,
@@ -1294,6 +1300,7 @@ mod tests {
             stalled: false,
             human_wait: None,
             checkpoint: None,
+            question: None,
             notices: Vec::new(),
             plan_state: None,
             withheld: None,

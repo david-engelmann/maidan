@@ -76,6 +76,7 @@
     "/ui/api/threads/{tid}/deliveries/{did}/replay",
     "/ui/api/threads/{tid}/dependencies",
     "/ui/api/threads/{tid}/evidence",
+    "/ui/api/threads/{tid}/runs",
     "/ui/api/threads/{tid}/pins",
     "/ui/api/threads/{tid}/result",
     "/ui/api/threads/{tid}/review-packet",

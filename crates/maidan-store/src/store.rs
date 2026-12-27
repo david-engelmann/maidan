@@ -3109,6 +3109,18 @@ pub trait AssignmentStore: Send + Sync {
         setting: maidan_types::ReviewChildren,
         audit: NewAuditEvent,
     ) -> Result<(), StoreError>;
+    /// Whether the workspace keeps run records ([`Self::keep_run_record`]).
+    async fn workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<maidan_types::WorkspaceRunRecords, StoreError>;
+    /// Turn run records on or off, audited in the same transaction.
+    async fn set_workspace_run_records(
+        &self,
+        workspace_id: WorkspaceId,
+        setting: maidan_types::WorkspaceRunRecords,
+        audit: NewAuditEvent,
+    ) -> Result<(), StoreError>;
     /// The task attributes the workspace keeps unique among its open
     /// threads: a thread write that would give a second open thread the same
     /// value of one is refused with [`StoreError::AttributeHeld`].
@@ -3527,6 +3539,28 @@ pub trait AssignmentStore: Send + Sync {
         thread_id: ThreadId,
     ) -> Result<Option<maidan_types::ClaimCheckpoint>, StoreError>;
 
+    /// Keep a transcript of what the holder did under `lease_id` (Next 63).
+    /// Its bytes are in the artifact store already; this writes the artifact's
+    /// row, the workspace's ref and the record together.
+    /// [`StoreError::ClaimLost`] unless the claim is or was `member_id`'s: it
+    /// may have ended, since an agent can let go of it before it exits.
+    /// `Conflict` when the workspace has run records off, or the claim has
+    /// another transcript; the same one again answers as the first did.
+    async fn keep_run_record(
+        &self,
+        thread_id: ThreadId,
+        member_id: MemberId,
+        lease_id: ClaimLeaseId,
+        transcript: NewArtifact,
+    ) -> Result<maidan_types::RunRecord, StoreError>;
+
+    /// The thread's claims, the live one included, newest first, each with the
+    /// transcript it left. Not an error for a missing thread.
+    async fn list_thread_runs(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<maidan_types::ThreadRun>, StoreError>;
+
     /// Take up to `limit` claims that ended at or after `ended_since` and whose
     /// trace span nobody has sent yet, oldest first, marking each one sent.
     /// Replicas split them. A caller that dies before sending loses that span:
@@ -3712,7 +3746,59 @@ pub trait AssignmentStore: Send + Sync {
         status: DeclaredStatus,
         note: String,
         declared_by: MemberId,
-    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError>;
+    ) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
+        let (declared, stored) = self
+            .declare_thread_status_with(thread_id, status, note, declared_by, None)
+            .await?;
+        Ok((declared.declaration, stored))
+    }
+    /// The same, and in the same transaction ask a person the question the
+    /// note states, or confirm the answer to one.
+    async fn declare_thread_status_with(
+        &self,
+        thread_id: ThreadId,
+        status: DeclaredStatus,
+        note: String,
+        declared_by: MemberId,
+        step: Option<maidan_types::QuestionStep>,
+    ) -> Result<(maidan_types::DeclaredThreadStatus, StoredEvent), StoreError>;
+    /// The question an agent asked a person on the thread, answered or not.
+    async fn get_thread_question(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Option<maidan_types::ThreadQuestion>, StoreError>;
+    /// Post a person's answer to question `id` in their name, record it on the
+    /// question and drop the declaration that waited on it. The caller has
+    /// checked that `answered_by` is a person acting for themselves.
+    async fn answer_thread_question(
+        &self,
+        thread_id: ThreadId,
+        id: maidan_types::QuestionId,
+        answer: maidan_types::NewQuestionAnswer,
+        answered_by: MemberId,
+        dm_conversation_id: Option<DmConversationId>,
+    ) -> Result<(maidan_types::ThreadQuestion, Message, StoredEvent), StoreError>;
+    /// Take a person's message as the answer, in their own words, to the
+    /// question that was open when they wrote it. Whether there was one.
+    async fn answer_thread_question_by_message(
+        &self,
+        message: &Message,
+    ) -> Result<bool, StoreError>;
+    /// A workspace's open threads whose question, asked by an agent, no person
+    /// has answered: (thread_id, title, owner_id, question), oldest first. One
+    /// stays listed after its asker's claim ended.
+    async fn list_open_thread_questions(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<
+        Vec<(
+            ThreadId,
+            Option<String>,
+            Option<MemberId>,
+            maidan_types::ThreadQuestion,
+        )>,
+        StoreError,
+    >;
     /// Clear a thread's status declaration. Used when a human responds —
     /// the declaration is superseded by human activity. Returns the cleared
     /// declaration; `None` if there was none (idempotent).

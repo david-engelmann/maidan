@@ -141,6 +141,10 @@ Read a copy that stayed through the checkout (`git --work-tree=<copy> diff
   1200, 0 turns it off) while its processes use under 5% of one CPU is killed,
   rather than renewed until `run_secs`. A long build uses CPU, so it is not a
   stall. The outcome is `stalled`.
+- **Its claim is gone.** When a renewal is refused and the task is still to do,
+  somebody else has it: the harness is killed and the outcome is `lost_claim`.
+  After the harness has handed the task over, a refused renewal means nothing,
+  and it is left to finish.
 - **It runs out of quota.** Each harness says so in words
   ([`limits.py`](limits.py) reads them, and Claude Code's `rate_limit_event`).
   The claim is released with `decline: "no_capacity"` and `until`, the time
@@ -152,6 +156,10 @@ Read a copy that stayed through the checkout (`git --work-tree=<copy> diff
   run ended and how much it left. It names no path of this machine. If the
   harness wrote its own under this claim, that one stands. A run that left
   nothing leaves no checkpoint.
+- **It keeps a transcript, where the workspace asks for one.** What the
+  harness printed goes to the claim as a [run record](../run-record/), without
+  its secrets, before the release. The run's log line says `record` and its
+  digest. Workspaces ask for none unless an administrator turns it on.
 - **It pushes only if you ask.** `push_unfinished = "seat-unfinished/"` on a
   repo pushes what the run left, uncommitted files included, to a branch of
   that prefix on `origin`, and the checkpoint names the branch and commit, so
@@ -344,7 +352,7 @@ harness print goes to stderr. The line has `seat`, `repo` and `outcome`, plus
 `thread`, `exit` and `release` when a claim was taken, and `commits`, `files`,
 `saved`, `kept`, `checkpoint` and `until` when they apply. The outcome is one
 of `ran`, `no_work`, `host_busy`, `preflight_failed`, `copy_failed`,
-`setup_failed`, `timed_out`, `out_of_memory`, `stalled`, `no_capacity`,
+`setup_failed`, `timed_out`, `out_of_memory`, `stalled`, `lost_claim`, `no_capacity`,
 `failed`, `claim_failed`, `ack_failed`, `queue_unreachable`,
 `queue_unreadable`, `stopped` or `error`, with `detail` saying why when it is a
 failure. `queue_unreadable` is a

@@ -177,6 +177,7 @@ non-required job, and a skipped required job reports as passed.
 | `cargo vet (root lockfile)` | `cargo vet --locked`: every crate in `Cargo.lock` audited or exempted | no |
 | `mcp inspector (report-only)` | the official MCP Inspector against the server | no |
 | `sdk interop (report-only)` | the four SDKs against a live server | no |
+| `runner contract` | the runners in `examples/` against a live server: deliver, ask, crash, a lost claim, a spent quota ([Runner contract](Runner-Contract.md)) | no (batches and `dev`) |
 | `pitr drill` | point-in-time recovery to a chosen moment | no |
 | `open work` | Open Work's in-flight rows and stamp against history | no |
 | `changelog (released sections)` | a released CHANGELOG section gains no entries after its tag | no |

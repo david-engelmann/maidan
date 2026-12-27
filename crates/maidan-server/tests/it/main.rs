@@ -713,6 +713,9 @@ mod room_lsn_scope_e2e;
 #[path = "../run_lineage_e2e.rs"]
 mod run_lineage_e2e;
 
+#[path = "../run_record_e2e.rs"]
+mod run_record_e2e;
+
 #[path = "../scheduler_e2e.rs"]
 mod scheduler_e2e;
 
@@ -862,6 +865,9 @@ mod thread_list_query_e2e;
 
 #[path = "../thread_lookup_e2e.rs"]
 mod thread_lookup_e2e;
+
+#[path = "../thread_question_e2e.rs"]
+mod thread_question_e2e;
 
 #[path = "../thread_ready_e2e.rs"]
 mod thread_ready_e2e;

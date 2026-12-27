@@ -45,6 +45,7 @@ class FakeMaidan:
         self.on_ack = lambda: None
         self.on_release = lambda: None
         self.checkpoint: dict | None = None
+        self.state = "in_review"
         self.calls: list[tuple[str, str, object]] = []
         # The `traceparent` each path was last called with.
         self.traces: dict[str, str | None] = {}
@@ -78,7 +79,7 @@ class FakeMaidan:
                     if out is not None and fake.kind:
                         out["attributes"] = {"kind": fake.kind}
                 elif method == "GET" and self.path == f"/threads/{THREAD}":
-                    out = {"id": THREAD} | ({"checkpoint": fake.checkpoint} if fake.checkpoint else {})
+                    out = {"id": THREAD, "state": fake.state} | ({"checkpoint": fake.checkpoint} if fake.checkpoint else {})
                 else:
                     out = {}
                 data = json.dumps(out).encode()
@@ -312,7 +313,17 @@ writable_roots = {values['writable_roots']}
         self.assertTrue(renews, paths)
         self.assertLess(renews[-1], release)
 
-    def test_a_refused_renewal_lets_the_harness_finish(self):
+    def test_a_task_given_to_somebody_else_stops_the_harness(self):
+        maidan = FakeMaidan(renew_status=409)
+        maidan.state = "open"
+        self.addCleanup(maidan.close)
+        os.environ["FAKE_HARNESS_SECS"] = "60"
+        runner, _ = self.runner(maidan, lease_secs=1, run_secs=60)
+        started = time.monotonic()
+        self.assertEqual(runner.run_once(0, runner.cfg.repos[0]), "lost_claim")
+        self.assertLess(time.monotonic() - started, 40, "not the harness's own time")
+
+    def test_a_refused_renewal_after_the_handover_lets_the_harness_finish(self):
         maidan = FakeMaidan(renew_status=409)
         self.addCleanup(maidan.close)
         os.environ["FAKE_HARNESS_SECS"] = "1"
