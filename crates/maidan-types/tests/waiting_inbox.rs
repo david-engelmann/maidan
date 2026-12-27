@@ -30,6 +30,8 @@ fn thread(state: ThreadState, tombstoned: bool, age_secs: i64) -> Thread {
         last_progress_at: None,
         stalled: false,
         human_wait: None,
+        checkpoint: None,
+        question: None,
         notices: Vec::new(),
         plan_state: None,
         withheld: None,

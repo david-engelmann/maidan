@@ -6,6 +6,7 @@ import {
   ThreadsError,
   evidenceBody,
   evidenceLine,
+  runLine,
   evidenceRefusal,
   recordLine,
   safeHref,
@@ -131,4 +132,11 @@ test("adding a record posts the body once with an idempotency key; refusals neve
 
   const r = fake([{ status: 400, body: { detail: "url must be an http or https URL" } }], bearer);
   await assert.rejects(r.api.addEvidence("t1", draft({ url: "https://x.test" })), /http or https/);
+});
+
+test("a run says who held the task, for how long and how it ended", () => {
+  const run = { member_id: "m1", claimed_at: "2026-12-26T10:05:00", ended_at: "2026-12-26T10:45:00" };
+  assert.equal(runLine({ ...run, ended_as: "lapsed" }, name), "Ada, 10:05 to 10:45, stopped answering");
+  assert.equal(runLine({ ...run, ended_as: "released" }, name), "Ada, 10:05 to 10:45, let go");
+  assert.equal(runLine({ ...run, ended_at: undefined }, name), "Ada, 10:05, still at it");
 });

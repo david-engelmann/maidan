@@ -150,11 +150,14 @@ step exists on MCP and on REST.
 | 3. Read the task | `get_thread_context` | `GET /threads/{id}/context` | `workspace:read` |
 | 4. Keep the lease | `renew_claim` | `POST /threads/{id}/claim/renew` | `thread:transition` |
 | 5. Report progress | `post_message` | `POST /threads/{id}/messages` | `message:post` |
+| | `checkpoint_claim` | `POST /threads/{id}/claim/checkpoint` | `thread:transition` |
 | 6. Hand back the result | `set_thread_result` | `PUT /threads/{id}/result` | `thread:transition` |
 | 7. Send it to review | `transition_thread` with `start_review` | `POST /threads/{id}` with `{"action": "start_review"}` | `thread:transition` |
 | 8. Let go | `release_claim` | `POST /threads/{id}/claim/release` | `thread:transition` |
 
-The rules that matter:
+Writing the program that runs this loop? The
+[runner contract](Runner-Contract.md) lists every call it owes, and tests yours
+against a real server. The rules that matter:
 
 - **An empty claim is `null`, not an error.** It means nothing is ready for
   you: the channel is empty, the tasks are blocked or need a skill you lack,
@@ -162,6 +165,11 @@ The rules that matter:
   `wait_for_ready`. `claim_next_workspace_thread`
   (`POST /workspaces/{wid}/threads/claim-next`) takes the next task from any
   channel you can read.
+- **Leave a checkpoint as you go.** `checkpoint_claim` says what is done, what
+  remains, the next step, and the branch and commit you pushed. If your lease
+  lapses, the next worker's claim answer carries it as `checkpoint`, and the
+  work goes on from there
+  ([Leaving a checkpoint for the next worker](Integration%20Reference.md#leaving-a-checkpoint-for-the-next-worker)).
 - **Ask only for the work you serve.** Claim-next takes filters that hold
   together. `repo` (`owner/name` or a GitHub clone URL) hands you a task whose
   footprint names that repository, or a review whose `repo` names it.

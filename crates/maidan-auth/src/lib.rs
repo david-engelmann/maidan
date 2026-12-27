@@ -23,9 +23,9 @@ pub mod token;
 pub use access::{
     authorize_message, authorize_thread, can_access_channel, can_access_thread, can_read_artifact,
     can_read_gate, ensure_channel_access, ensure_dm_participant, ensure_message_access,
-    ensure_thread_access, private_channel_deny_set, resolve_wasi_handler_target, visible_channels,
-    visible_human_waits, visible_unassigned_reviews, HumanWait, HumanWaits, MessageScope,
-    ThreadScope, WasiTargetError,
+    ensure_thread_access, person_replied, private_channel_deny_set, resolve_wasi_handler_target,
+    visible_channels, visible_human_waits, visible_unassigned_reviews, HumanWait, HumanWaits,
+    MessageScope, ThreadScope, WasiTargetError,
 };
 pub use authorization::{
     record_delegated_authorization, require_capability as require_observed_capability,

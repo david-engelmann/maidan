@@ -116,8 +116,8 @@ struct AdviseArgs {
 }
 
 /// Ask the optional advisor about a hand-off. Twin of
-/// `POST /threads/{id}/land-gate/advice`. Read-only: it does not write the
-/// pointer or the requirement. `NotFound` when no advisor is configured.
+/// `POST /threads/{id}/land-gate/advice`. The answer is kept; the pointer and
+/// the requirement are not written. `NotFound` when no advisor is configured.
 pub(super) async fn advise_land_gate(
     server: &crate::server::McpServer,
     store: &Arc<dyn Store>,

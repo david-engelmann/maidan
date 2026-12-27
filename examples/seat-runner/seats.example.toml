@@ -72,7 +72,9 @@ pass_token = true            # Codex's MCP config reads the token from token_env
 # run's 0600 files go (a 0700 directory per run, outside every checkout,
 # removed after it).
 # mcp_path = "/mcp/streamable"
-# state_dir = "/tmp/maidan-seat-runner"
+# Every run's working copy is here too, so keep it on the checkouts' disk and
+# out of the temp directory, which every harness's sandbox may write.
+# state_dir = "~/.local/state/maidan-seat-runner"
 
 [caps]
 # `capped` ships in this repository (scripts/capped). It runs a command under
@@ -80,6 +82,7 @@ pass_token = true            # Codex's MCP config reads the token from token_env
 # when the memory cap fired.
 capped = "scripts/capped"
 run_secs = 3600              # tune this
+stall_secs = 1200            # kill a harness that prints nothing and uses no CPU for this long; 0: never
 run_mem_gb = 8               # tune this
 preflight_secs = 600         # tune this
 preflight_mem_gb = 4         # tune this
@@ -87,12 +90,18 @@ preflight_mem_gb = 4         # tune this
 [host]
 # Defaults when unset: max_load15 = the CPU count, min_free_gb = 5.
 max_load15 = 4               # tune this: skip a run while the 15-minute load is at or over this
-min_free_gb = 5              # tune this: skip a run while the checkout's disk has less free
+min_free_gb = 5              # tune this: skip a run while the checkout's or the copies' disk has less free
 
 [[repos]]
 repo = "owner/name"
-checkout = "~/src/name"
+checkout = "~/src/name"      # never worked in: each run gets a clone of it
+# base = "origin/dev"        # what a run starts from; default: origin's default branch
 # The toolchain's version, then the repository's own narrow check.
 preflight = [["cargo", "--version"], ["cargo", "test", "-p", "smallest-crate", "--lib", "-q"]]
-# Shared build state outside the checkout that the harness sandbox must write.
+# Run in each new copy, outside the sandbox: it holds only what git tracks.
+# setup = [["sh", "-c", "cp -R $SEAT_CHECKOUT/node_modules ."]]
+# Push what an unfinished run left, uncommitted files too, to a branch under
+# this prefix, so a seat on another machine can go on from it. Off by default.
+# push_unfinished = "seat-unfinished/"
+# Shared build state outside the copy that the harness sandbox must write.
 writable_roots = []

@@ -1165,6 +1165,7 @@ pub async fn get_member_waiting(
             unread_mentions: &unread,
             blocked: &waits.blocked,
             questions: &waits.questions,
+            asked: &waits.asked,
         },
         chrono::Utc::now(),
         sla,

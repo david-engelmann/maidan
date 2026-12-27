@@ -250,16 +250,18 @@ async fn postgres_world() -> Option<PostgresWorld> {
     })
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
-
-    #[test]
-    fn thread_transitions_follow_the_model_sqlite(ops in proptest::collection::vec(op(), 1..40)) {
-        Runtime::new().unwrap().block_on(async {
-            let store = sqlite_store().await;
-            run_suite(&store, ops).await;
-        });
-    }
+#[test]
+fn thread_transitions_follow_the_model_sqlite() {
+    let rt = Runtime::new().unwrap();
+    // Migrating takes longer than a case does, so the cases share a database.
+    let store = rt.block_on(sqlite_store());
+    let mut runner = TestRunner::new(ProptestConfig::with_cases(64));
+    runner
+        .run(&proptest::collection::vec(op(), 1..40), |ops| {
+            rt.block_on(run_suite(&store, ops));
+            Ok(())
+        })
+        .expect("thread transitions should follow the model on SQLite");
 }
 
 #[test]

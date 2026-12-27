@@ -85,3 +85,11 @@ path = "fuzz_targets/ws_subscribe.rs"
 test = false
 doc = false
 bench = false
+
+# A crash on purpose, which the nightly job must find before it fuzzes the rest.
+[[bin]]
+name = "planted_fault"
+path = "fuzz_targets/planted_fault.rs"
+test = false
+doc = false
+bench = false

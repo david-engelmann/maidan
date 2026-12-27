@@ -19,9 +19,9 @@ use maidan_auth::{
 use maidan_types::*;
 
 use super::{cap, ensure_workspace, ApiResult};
-use crate::dto::{ClearLandGateAdvisor, SetLandGate, SetLandGateAdvisor};
+use crate::dto::{ClearLandGateAdvisor, LandGateAdviceQuery, SetLandGate, SetLandGateAdvisor};
 use crate::error::ApiError;
-use crate::extract::{ApiJson, ApiPath};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::land_gate_advisor::{
     AdvisorKeySource, AdvisorProvider, LandGateAdvice, LandGateAdviceRequest, LandGateAdvisorError,
     LandGateAdvisorStatus,
@@ -29,8 +29,8 @@ use crate::land_gate_advisor::{
 use crate::session::SessionContext;
 use crate::state::AppState;
 
-/// Ask the decision model for advice on a hand-off. This route never writes
-/// the pointer: a qualified external verifier remains the only authority that
+/// Ask the decision model for advice on a hand-off, and keep its answer. This
+/// route never writes the pointer: a qualified external verifier remains the only authority that
 /// can call [`set_land_gate`]. The packet the model reads is built from the
 /// thread, so a caller cannot choose what leaves.
 pub async fn advise_land_gate(
@@ -54,6 +54,44 @@ pub async fn advise_land_gate(
         .await
         .map(Json)
         .map_err(|error| advisor_error(error, "land-gate advice"))
+}
+
+/// Every answer a decision model gave about a thread's hand-offs, oldest
+/// first, each with what became of the hand-off. Readable whether or not this
+/// instance still offers advice.
+pub async fn list_land_gate_advice(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ApiPath(id): ApiPath<uuid::Uuid>,
+) -> ApiResult<Json<Vec<LandGateAdviceRecord>>> {
+    cap(&auth, WORKSPACE_READ)?;
+    let thread_id = ThreadId(id);
+    maidan_auth::authorize_thread(state.store.as_ref(), &auth, thread_id).await?;
+    Ok(Json(state.store.list_land_gate_advice(thread_id).await?))
+}
+
+/// The same across a workspace, on the threads the caller may read: what a
+/// person reads to learn whether the advice has been right.
+pub async fn list_workspace_land_gate_advice(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ApiPath(id): ApiPath<uuid::Uuid>,
+    ApiQuery(query): ApiQuery<LandGateAdviceQuery>,
+) -> ApiResult<Json<Vec<LandGateAdviceRecord>>> {
+    let workspace_id = WorkspaceId(id);
+    cap(&auth, WORKSPACE_READ)?;
+    ensure_workspace(&auth, workspace_id)?;
+    Ok(Json(
+        state
+            .store
+            .page_land_gate_advice(
+                workspace_id,
+                auth.member_id(),
+                query.after,
+                query.limit.clamp(1, 500),
+            )
+            .await?,
+    ))
 }
 
 /// One answer for every advisor failure: the caller's mistake is a 400, a
@@ -250,7 +288,7 @@ pub async fn clear_land_gate_advisor(
     Extension(auth): Extension<AuthContext>,
     session: Option<Extension<SessionContext>>,
     ApiPath(id): ApiPath<uuid::Uuid>,
-    crate::extract::ApiQuery(query): crate::extract::ApiQuery<ClearLandGateAdvisor>,
+    ApiQuery(query): ApiQuery<ClearLandGateAdvisor>,
 ) -> ApiResult<Json<LandGateAdvisorStatus>> {
     let workspace_id = WorkspaceId(id);
     advisor_admin(&state, &auth, session.as_ref().map(|s| &s.0), workspace_id).await?;

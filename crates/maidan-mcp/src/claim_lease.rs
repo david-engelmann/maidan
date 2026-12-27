@@ -34,6 +34,32 @@ pub fn check_lease_secs(secs: i64) -> Result<i64, InvalidLease> {
     }
 }
 
+/// What an earlier holder left on a task just claimed, for the claim answer:
+/// its checkpoint, and the question it asked a person. Best effort: the claim
+/// has already happened, and losing its answer to a failed read would strand
+/// the lease.
+pub async fn attach_handover(store: &dyn maidan_store::Store, thread: &mut maidan_types::Thread) {
+    let warn = |what: &str, err: &dyn std::fmt::Display| {
+        tracing::warn!(thread_id = %thread.id.0, error = %err, "claim: {what} not read");
+    };
+    let checkpoint = store
+        .get_claim_checkpoint(thread.id)
+        .await
+        .unwrap_or_else(|err| {
+            warn("checkpoint", &err);
+            None
+        });
+    let question = store
+        .get_thread_question(thread.id)
+        .await
+        .unwrap_or_else(|err| {
+            warn("question", &err);
+            None
+        });
+    thread.checkpoint = checkpoint;
+    thread.question = question;
+}
+
 /// The server's claim-lease policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimLeasePolicy {

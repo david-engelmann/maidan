@@ -2446,11 +2446,11 @@ hosted launch surfaces, plus the release fix below.
 
 ### Thread results by harness, kind, status and verdict
 
-- **Added:** `maidan_thread_results_total{harness, kind, status, verdict}` counts every stored thread result, so a swarm's verdict mix (pass or fix, per Codex, Claude or Grok red-team) and outcomes can be charted without reading results. Every label is a closed set read from the result's `result_kind`, `status` and the report's `VERDICT` line; anything else reads as `other`, so no free text, id or model name becomes a series (ENG-6218).
+- **Added:** `maidan_thread_results_total{harness, kind, status, verdict}` counts every stored thread result, so a swarm's verdict mix (pass or fix, per Codex, Claude or Grok red-team) and outcomes can be charted without reading results. Every label is a closed set read from the result's `result_kind`, `status` and the report's `VERDICT` line; anything else reads as `other`, so no free text, id or model name becomes a series.
 
 ### Request spans name their route and thread
 
-- **Added:** every request's `inbound` span carries `http.route` (the route template, never the path), `http.request.method`, and `maidan.thread_id` when the route or an MCP tool call's `thread_id` argument names a thread. A caller that sends `traceparent` on its calls for a thread (the swarm's pi harness uses the thread id as its trace id) gets one trace across both services, and Tempo can find every request made for a thread (ENG-6218).
+- **Added:** every request's `inbound` span carries `http.route` (the route template, never the path), `http.request.method`, and `maidan.thread_id` when the route or an MCP tool call's `thread_id` argument names a thread. A caller that sends `traceparent` on its calls for a thread (the swarm's pi harness uses the thread id as its trace id) gets one trace across both services, and Tempo can find every request made for a thread.
 
 ### Usage ledger clock
 
@@ -2458,7 +2458,7 @@ hosted launch surfaces, plus the release fix below.
 
 ### Usage cost by provider family
 
-- **Added:** `maidan_usage_tokens_total` and `maidan_usage_usd_micros_total` carry a `family` label (`anthropic`, `openai`, `google`, `xai` or `other`), taken from the same provider-family table that review routing uses, so a dashboard can split spend and tokens by model family. The model id itself still never becomes a label (ENG-6218).
+- **Added:** `maidan_usage_tokens_total` and `maidan_usage_usd_micros_total` carry a `family` label (`anthropic`, `openai`, `google`, `xai` or `other`), taken from the same provider-family table that review routing uses, so a dashboard can split spend and tokens by model family. The model id itself still never becomes a label.
 
 ### Usage rollup no longer overflows on large validated rows
 
@@ -3598,7 +3598,7 @@ that checks both answer alike, including for a name nothing was spent under.
 
 ### A claimant's background renewer dies with its session
 
-- **Fixed:** the runbook's background lease renewer outlived a session that died mid-gate (a spend limit, 2026-10-22) and held ENG-5650's claim for seven hours with no worker. It now checks its parent shell each pass (`kill -0`), stops at the step's longest expected run, and is killed by the shell's exit trap.
+- **Fixed:** the runbook's background lease renewer outlived a session that died mid-gate (a spend limit, 2026-10-22) and held a claim for seven hours with no worker. It now checks its parent shell each pass (`kill -0`), stops at the step's longest expected run, and is killed by the shell's exit trap.
 
 ### A thread's flow counts once in a swarm-metrics slice
 

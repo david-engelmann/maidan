@@ -21,6 +21,7 @@
   "cancel_wait",
   "cast_vote",
   "catch_up_events",
+  "checkpoint_claim",
   "claim_next_thread",
   "claim_next_workspace_thread",
   "claim_thread",

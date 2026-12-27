@@ -6,13 +6,14 @@
 
 use chrono::{DateTime, Utc};
 use maidan_types::{
-    ChannelId, DeclaredStatus, Event, MemberId, StoredEvent, ThreadId, ThreadStatusDeclaration,
+    ChannelId, DeclaredStatus, DeclaredThreadStatus, Event, MemberId, QuestionStep, StoredEvent,
+    ThreadId, ThreadStatusDeclaration,
 };
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::error::StoreError;
-use crate::postgres::events;
+use crate::postgres::{events, thread_questions};
 
 fn row_to_declaration(row: &sqlx::postgres::PgRow) -> Result<ThreadStatusDeclaration, StoreError> {
     let raw: String = row.get("status");
@@ -28,7 +29,9 @@ fn row_to_declaration(row: &sqlx::postgres::PgRow) -> Result<ThreadStatusDeclara
 }
 
 /// Declare (or supersede) the agent's status on a thread and append
-/// `StatusDeclared` in one tx. Returns the declaration and the stored event.
+/// `StatusDeclared` in one tx. Returns the declaration, the question `step`
+/// asked or confirmed, and the stored event. Without a `step` the member takes
+/// back a question of theirs nobody answered, unless the note asks it again.
 ///
 /// The declaration is by the claim holder or the thread owner; anyone else
 /// is refused. The holder check locks the thread row (`FOR UPDATE`) inside
@@ -40,7 +43,8 @@ pub async fn declare(
     status: DeclaredStatus,
     note: String,
     declared_by: MemberId,
-) -> Result<(ThreadStatusDeclaration, StoredEvent), StoreError> {
+    step: Option<QuestionStep>,
+) -> Result<(DeclaredThreadStatus, StoredEvent), StoreError> {
     let mut tx = pool.begin().await?;
     // Who may speak for the thread: the member holding its claim
     // (`assignee_id`), or the thread's owner. Anyone else gets a refusal,
@@ -75,6 +79,19 @@ pub async fn declare(
     .fetch_one(&mut *tx)
     .await?;
     let declaration = row_to_declaration(&row)?;
+    let question = match step {
+        Some(QuestionStep::Ask(ask)) => {
+            Some(thread_questions::ask_in_tx(&mut tx, thread_id, &note, &ask, declared_by).await?)
+        }
+        Some(QuestionStep::Received(id)) => {
+            Some(thread_questions::received_in_tx(&mut tx, thread_id, id).await?)
+        }
+        None => {
+            let still_asked = (status == DeclaredStatus::NeedsInput).then_some(note.as_str());
+            thread_questions::withdraw_in_tx(&mut tx, thread_id, declared_by, still_asked).await?;
+            None
+        }
+    };
     let (workspace_id, channel_id) = events::thread_scope_in_tx(&mut tx, thread_id).await?;
     let event = Event::StatusDeclared {
         occurred_at: Utc::now(),
@@ -87,7 +104,13 @@ pub async fn declare(
     };
     let stored = events::append_in_tx(&mut tx, &event).await?;
     tx.commit().await?;
-    Ok((declaration, stored))
+    Ok((
+        DeclaredThreadStatus {
+            declaration,
+            question,
+        },
+        stored,
+    ))
 }
 
 /// Drop the declaration `member_id` made, on the caller's transaction, when

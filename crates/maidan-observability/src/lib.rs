@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod claim_spans;
 mod metrics;
 mod thread_trace;
 mod trace;
@@ -25,13 +26,14 @@ use opentelemetry_sdk::Resource;
 use thiserror::Error;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer as _};
 
+pub use claim_spans::ClaimSpans;
 #[cfg(feature = "otel")]
 pub use metrics::{build_otlp_metrics_recorder, MeterGuard};
 pub use metrics::{
     otlp_metrics_endpoint_from_env, otlp_metrics_interval_from_env, MetricsPushConfig,
 };
 pub use thread_trace::{
-    observe_event, observe_stage, thread_trace, ThreadStage, SPAN_ATTRIBUTE_KEYS,
+    claim_trace, observe_event, observe_stage, thread_trace, ThreadStage, SPAN_ATTRIBUTE_KEYS,
 };
 pub use trace::{adopt_remote_parent, recorded_span};
 
@@ -100,6 +102,18 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// What sends a claim's span, when this process exports traces.
+    pub fn claim_spans(&self) -> Option<ClaimSpans> {
+        #[cfg(feature = "otel")]
+        {
+            self.tracer_provider.as_ref().map(ClaimSpans::new)
+        }
+        #[cfg(not(feature = "otel"))]
+        {
+            None
+        }
+    }
+
     pub fn shutdown(self) {
         #[cfg(feature = "otel")]
         {
@@ -164,6 +178,7 @@ pub fn init_with(
 
             let provider = SdkTracerProvider::builder()
                 .with_batch_exporter(exporter)
+                .with_id_generator(claim_spans::ClaimSpanIds::default())
                 .with_resource(resource)
                 .build();
 

@@ -4,7 +4,8 @@
 //!
 //! The fingerprint covers what a worker is asked to do: the title, the
 //! description, the kind, the engine, the threat-model flag, the acceptance
-//! text and the Linear issue. Bookkeeping that does not change the work (the
+//! text, the Linear issue and the repository: the same brief in two
+//! repositories is two pieces of work. Bookkeeping that does not change the work (the
 //! size estimate, the review tier, the service lane, the priority, the
 //! footprint) is left out.
 //! Text is trimmed; nothing else is normalized, so two briefs that differ
@@ -23,7 +24,7 @@ use crate::TaskAttributes;
 /// rename of any `as_str()` value of [`crate::TaskKind`] or
 /// [`crate::TaskEngine`]: those strings are hashed, so a silent rename would
 /// stop identical tasks from matching across the change.
-pub const TASK_FINGERPRINT_VERSION: &str = "maidan-task-fingerprint-v1";
+pub const TASK_FINGERPRINT_VERSION: &str = "maidan-task-fingerprint-v2";
 
 /// The fingerprint of a task's brief and inputs: 64 lowercase hex characters
 /// of SHA-256. `None` when the task has neither a title nor a description,
@@ -53,6 +54,7 @@ pub fn task_fingerprint(
         &mut hasher,
         attributes.linear_issue.as_deref().map(str::trim),
     );
+    field(&mut hasher, attributes.repo.as_deref().map(str::trim));
     Some(
         hasher
             .finalize()
@@ -134,6 +136,10 @@ mod tests {
             },
             TaskAttributes {
                 linear_issue: Some("ENG-1".into()),
+                ..base.clone()
+            },
+            TaskAttributes {
+                repo: Some("acme/app".into()),
                 ..base.clone()
             },
         ] {

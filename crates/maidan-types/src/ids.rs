@@ -56,6 +56,7 @@ id_newtype!(EgressOutboxId);
 id_newtype!(EgressTargetId);
 id_newtype!(ResultDeliveryId);
 id_newtype!(ApprovalGateId);
+id_newtype!(QuestionId);
 id_newtype!(ClaimLeaseId);
 id_newtype!(DlqEntryId);
 id_newtype!(PushSubscriptionId);

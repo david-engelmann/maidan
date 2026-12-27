@@ -404,7 +404,6 @@ async fn every_successful_call_writes_what_its_kind_says() {
             .join("\n")
     );
     for op in [
-        "POST /threads/{id}/land-gate/advice",
         "POST /workspaces/export/verify",
         "POST /workspaces/{wid}/secrets/{name}/resolve",
     ] {

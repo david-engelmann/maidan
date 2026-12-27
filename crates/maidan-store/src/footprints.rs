@@ -269,7 +269,7 @@ fn parse_mode(mode: &str) -> Result<FootprintMode, StoreError> {
         .ok_or_else(|| StoreError::InvalidInput(format!("unknown footprint mode `{mode}`")))
 }
 
-fn parse_kind(kind: &str) -> Result<FootprintKind, StoreError> {
+pub(crate) fn parse_kind(kind: &str) -> Result<FootprintKind, StoreError> {
     FootprintKind::parse(kind)
         .ok_or_else(|| StoreError::InvalidInput(format!("unknown footprint kind `{kind}`")))
 }

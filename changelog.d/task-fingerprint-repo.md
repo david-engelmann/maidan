@@ -1,0 +1,3 @@
+### One ticket in two repositories is two tasks
+
+- **Fixed:** a task's `repo` now counts when Maidan looks for duplicates. Two change threads with the same brief or the same `linear_issue` that name different repositories were linked as duplicates, so the second half of a ticket was withheld from every claimant while the first was open or in review, and `claim_next` answered `null` with nothing in the deferred list. Threads for the same repository, and a thread that names none, are still linked. Fingerprints move to `maidan-task-fingerprint-v2`, so a task created before the upgrade is not matched by brief to one created after it; the match by Linear issue still applies.

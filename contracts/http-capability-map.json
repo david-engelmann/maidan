@@ -426,6 +426,24 @@
     "surface": "http"
   },
   {
+    "method": "PUT",
+    "path": "/members/{id}/slack-account",
+    "capability": "member:self",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/members/{id}/slack-account",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "DELETE",
+    "path": "/members/{id}/slack-account",
+    "capability": "member:self",
+    "surface": "http"
+  },
+  {
     "method": "POST",
     "path": "/members/{id}/push-subscriptions",
     "capability": "workspace:read",
@@ -471,6 +489,12 @@
     "method": "DELETE",
     "path": "/members/{id}/skills/{skill}",
     "capability": "workspace:write",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/threads/{id}/question/answer",
+    "capability": "message:post",
     "surface": "http"
   },
   {
@@ -1033,6 +1057,18 @@
   },
   {
     "method": "GET",
+    "path": "/workspaces/{id}/run-records",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "PUT",
+    "path": "/workspaces/{id}/run-records",
+    "capability": "token:admin",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
     "path": "/workspaces/{id}/unique-thread-attributes",
     "capability": "workspace:read",
     "surface": "http"
@@ -1531,6 +1567,12 @@
   },
   {
     "method": "GET",
+    "path": "/workspaces/{id}/usage-rework",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
     "path": "/workspaces/{id}/tombstones",
     "capability": "workspace:read",
     "surface": "http"
@@ -1827,6 +1869,24 @@
     "method": "POST",
     "path": "/threads/{id}/claim/acknowledge",
     "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/threads/{id}/claim/checkpoint",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/threads/{id}/claim/run-record",
+    "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/threads/{id}/runs",
+    "capability": "workspace:read",
     "surface": "http"
   },
   {
@@ -2473,6 +2533,18 @@
     "method": "POST",
     "path": "/threads/{id}/land-gate/advice",
     "capability": "thread:transition",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/threads/{id}/land-gate/advice",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/workspaces/{id}/land-gate/advice",
+    "capability": "workspace:read",
     "surface": "http"
   },
   {

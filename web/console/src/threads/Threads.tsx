@@ -42,6 +42,7 @@ import { membersPending,
   type Edit,
   type TaskFacts,
   evidenceLine,
+  runLine,
   evidenceRefusal,
   safeHref,
   withRecords,
@@ -918,6 +919,18 @@ function TaskFactsPanel({ api, threadId, members, threads, attachSeq }: { api: T
               })}
             </ol>
           ) : <p className="muted">No evidence recorded yet.</p>}
+          {f.runs?.length ? (
+            <ol className="ev-timeline" aria-label="Runs">
+              {f.runs.map((run) => (
+                <li key={`${run.member_id} ${run.claimed_at}`}>
+                  <span>
+                    {runLine(run, name)}
+                    {run.record ? <> · <a href={api.artifactHref(run.record.sha256)} target="_blank" rel="noopener noreferrer">transcript</a></> : null}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : null}
           <AddEvidence api={api} threadId={threadId} onAdded={reload} />
         </div>
       )}

@@ -19,6 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::change_metrics::{ThreadNotice, ThreadNoticeKind};
+use crate::ci_evidence::CiUnproven;
 use crate::ids::{ChannelId, ThreadId, WorkspaceId};
 
 /// Failing checks a record or notice names, at most.
@@ -84,6 +85,10 @@ pub struct PullCi {
     /// The checks that failed on this head, at most 20.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failing_jobs: Vec<String>,
+    /// Why passing checks are not proof that the work passed; absent when
+    /// they are, and when they did not pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<CiUnproven>,
     /// The last 4 KB of the first failing job's log, when GitHub Actions ran
     /// it. Read once, when the head first fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -296,6 +301,8 @@ pub struct NewPullCi {
     pub head_sha: String,
     pub status: CiStatus,
     pub failing_jobs: Vec<String>,
+    /// Why a success is not proof that the work passed; kept only with one.
+    pub unproven: Option<CiUnproven>,
     pub log_tail: Option<String>,
     /// Whether every check on the head has finished. A failure is said as
     /// soon as it happens; the checks are done only once nothing still runs.
@@ -475,6 +482,7 @@ mod tests {
             head_sha: "ABC123".into(),
             status,
             failing_jobs: failing.iter().map(|job| job.to_string()).collect(),
+            unproven: None,
             log_tail: None,
             finished,
             merge_state: None,

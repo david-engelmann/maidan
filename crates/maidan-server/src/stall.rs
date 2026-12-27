@@ -113,6 +113,8 @@ mod tests {
             last_progress_at: Some(started),
             stalled: false,
             human_wait: None,
+            checkpoint: None,
+            question: None,
         }
     }
 

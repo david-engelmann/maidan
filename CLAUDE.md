@@ -20,7 +20,7 @@ full forms are what CI runs.
 | **Run** | `MAIDAN_ALLOW_INSECURE_DEV_KEK=1 DATABASE_URL=sqlite::memory: MAIDAN_SESSION_SECRET=dev-session-secret-change-me-0123456789 MAIDAN_DEV_ADMIN_TOKEN=dev-admin-token-change-me-0123456789 cargo run --bin maidan-server`, then call with `Authorization: Bearer dev-admin-token-change-me-0123456789` | — |
 | **Smoke** | — | `make smoke` (Docker; brings the stack up and waits on its health checks) |
 | **Mutants** | `cargo mutants -p <crate> --shard 0/20` | nightly: `scripts/mutants.sh plan`, then the shards ([`docs/Conventions.md`](docs/Conventions.md), "Nightly mutation testing") |
-| **Fuzz** | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=60` | nightly, in `fuzz/`, for each target that `cargo +nightly fuzz list` prints: `cargo +nightly fuzz run --target x86_64-unknown-linux-gnu <target> corpus/<target> seeds/<target> -- -dict=json.dict -max_total_time=300` (`seeds/<target>` only where it exists; [`docs/Conventions.md`](docs/Conventions.md), "Nightly fuzzing") |
+| **Fuzz** | `cd fuzz && cargo +nightly fuzz run <target> -- -max_total_time=60` | nightly, in `fuzz/`, for each target that `cargo +nightly fuzz list` prints but `planted_fault`: `cargo +nightly fuzz run --target x86_64-unknown-linux-gnu <target> corpus/<target> seeds/<target> -- -dict=json.dict -max_total_time=300` (`seeds/<target>` only where it exists; [`docs/Conventions.md`](docs/Conventions.md), "Nightly fuzzing"). `planted_fault` runs first, from an empty corpus so its crash is found and not replayed: `cargo +nightly fuzz run --target x86_64-unknown-linux-gnu planted_fault "$(mktemp -d)" -- -max_total_time=120` |
 | **Docs site** | — | `mdbook-mermaid install book && bash book/sync-docs.sh && mdbook build book && ./scripts/check-docs-presentation.sh` |
 
 Every caller is authenticated; there is no unauthenticated mode. The Run
@@ -131,10 +131,11 @@ change.
   the workspace set a threshold. Every caller is authenticated (R11): there is
   no `AUTH_DISABLED` (boot refuses it), and a dev stack's first token comes
   from `maidan init` or `MAIDAN_DEV_ADMIN_TOKEN`.
-- **The swarm runs `dev`** (2026-11-07): a private infra repo deploys each
-  `dev` commit whose CI passed to the swarm's own instance (it was a local
-  stack from 2026-10-14). This repo names no private project or deployment;
-  `scripts/check-no-internal-names.sh` enforces it. Coordination with the
+- **This repository is public.** No file, PR, issue, comment or commit message
+  names or describes a private project, repository, ticket or deployment (the
+  maintainer, 2026-12-25). `scripts/check-no-internal-names.sh` catches only
+  the listed names in files; the rest is yours to keep out. An operator's
+  instance may deploy any `dev` commit whose CI passed. Coordination with the
   agents working on this repo is on issue #1495.
 - **Deploy pins move with the release record,** before the tag:
   `scripts/release-record.sh` moves them all, and `scripts/check-deploy-pins.sh`
@@ -360,7 +361,8 @@ The long version is in [`docs/Operations.md`](docs/Operations.md).
   at one mock host in one pass sees them deferred, not sent; give it its own
   `state.retry_budget` on a `ManualClock`.
 - **An empty release backs the claimer off.** A plain `release_claim` whose
-  hold had no message of the member's own and no result keeps `claim_next`
+  hold had no message of the member's own, no checkpoint and no result keeps
+  `claim_next`
   from handing that thread back to that member for 5 minutes
   (`claim_next::backed_off`); a usage report that shows work spares only
   the first such release in a row (a report of all zeros spares nothing). A test that releases and then expects the same member to

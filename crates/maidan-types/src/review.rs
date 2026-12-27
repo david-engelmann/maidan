@@ -17,6 +17,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::ci_evidence::CiEvidence;
 use crate::ids::{MemberId, ThreadId};
 
 /// The member-skill tag a review agent declares. the adapter only writes
@@ -235,9 +236,10 @@ pub struct ResultEvidence {
 }
 
 /// The evidence a thread put in front of its reviewers when it went to review:
-/// its result and its linked artifacts, each by content hash. Messages are the
-/// conversation around the evidence, not the evidence, so a comment after an
-/// approval does not undo it. No timestamps, so recomputing it from unchanged
+/// its result and its linked artifacts, each by content hash, and how the
+/// checks stood on the commit it delivers. Messages are the conversation
+/// around the evidence, not the evidence, so a comment after an approval does
+/// not undo it. No timestamps, so recomputing it from unchanged
 /// evidence gives the same root on either backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -246,6 +248,11 @@ pub struct EvidenceManifest {
     pub result: Option<ResultEvidence>,
     /// Linked artifacts' sha256 hashes, sorted.
     pub artifacts: Vec<String>,
+    /// The checks on each open pull request the thread delivers, as Maidan
+    /// last read them from GitHub, by repository and number. Absent when it
+    /// has none open, or none was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ci: Vec<CiEvidence>,
     /// How far each piece of evidence can be trusted, judged once at the
     /// hand-off and part of the root, so an approval names the tiers it was
     /// shown as well as the evidence. Empty on packets recorded before tiers
@@ -259,12 +266,14 @@ pub struct EvidenceManifest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AttestationTier {
-    /// Checked by someone independent of the work: a qualifying land-gate pass.
+    /// Checked by someone independent of the work: a qualifying land-gate pass,
+    /// or checks that passed on the delivered commit, read by Maidan from
+    /// GitHub, with the base branch's own workflows.
     Verified,
     /// Put in front of the reviewers by a member who never held the thread.
     Attached,
-    /// The work's own account of itself: a worker's result, or an artifact a
-    /// worker linked.
+    /// The work's own account of itself: a worker's result, an artifact a
+    /// worker linked, or passing checks the work could have made pass.
     SelfReported,
 }
 
@@ -290,6 +299,10 @@ pub enum EvidenceKind {
     /// A land-gate pass standing at the hand-off; `sha256` is the artifact
     /// the pass names, when it names one.
     LandGate,
+    /// The checks passed on every commit in the manifest's `ci`. Checks that
+    /// failed or still run are in the manifest with no attestation: they speak
+    /// for nothing.
+    Ci,
 }
 
 /// One piece of evidence and the tier it was given at the hand-off.
@@ -301,8 +314,9 @@ pub struct EvidenceAttestation {
     pub sha256: Option<String>,
     pub tier: AttestationTier,
     /// Who put it there: the result's producer, the artifact's linker, or the
-    /// pass's recorder.
-    pub attested_by: MemberId,
+    /// pass's recorder. Absent for `ci`, which Maidan read itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attested_by: Option<MemberId>,
 }
 
 /// Whether an approval of this evidence would rest on self-reported evidence
@@ -328,7 +342,9 @@ impl EvidenceManifest {
     /// Whether `other` holds the same evidence: the same result and the same
     /// linked artifacts. Tiers are left out on purpose. They were judged at
     /// the hand-off, and re-judging them later would let a change in who
-    /// worked the thread move them without the evidence moving.
+    /// worked the thread move them without the evidence moving. So are the
+    /// checks: they run on their own, and one that finishes is not the thread
+    /// changing what it handed over.
     pub fn same_evidence(&self, other: &EvidenceManifest) -> bool {
         self.thread_id == other.thread_id
             && self.result == other.result
@@ -354,7 +370,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// An immutable record of one hand-off to review: who started the review, the
 /// manifest of what it was handed, and that manifest's root. Each
-/// `start_review` writes one; nothing updates it.
+/// `start_review` writes one; nothing updates it. When the checks on the
+/// delivered commit finish before anyone has approved, a new one is written
+/// with what they said, so a verdict names a finished reading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ReviewPacket {
@@ -369,6 +387,10 @@ pub struct ReviewPacket {
     /// The server's warning: approving this packet would rest on
     /// self-reported evidence only. Derived from `manifest.attestations`.
     pub self_reported_only: bool,
+    /// Written because the checks finished on a change already in review, not
+    /// by `start_review`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_checks: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -384,7 +406,19 @@ mod packet_tests {
                 produced_by: MemberId(uuid::Uuid::nil()),
             }),
             artifacts: vec!["aa".repeat(32)],
+            ci: Vec::new(),
             attestations: Vec::new(),
+        }
+    }
+
+    fn checks(status: crate::CiStatus) -> CiEvidence {
+        CiEvidence {
+            repo: "acme/app".into(),
+            pull_number: 7,
+            head_sha: "a".repeat(40),
+            status,
+            failing_jobs: Vec::new(),
+            unproven: None,
         }
     }
 
@@ -409,8 +443,41 @@ mod packet_tests {
         other_result.result = None;
         let mut more = manifest();
         more.artifacts.push("bb".repeat(32));
-        for changed in [other_result, more] {
+        let mut passed = manifest();
+        passed.ci = vec![checks(crate::CiStatus::Success)];
+        let passed_root = passed.root().unwrap();
+        for changed in [other_result, more, passed.clone()] {
             assert_ne!(changed.root().unwrap(), root, "{changed:?}");
         }
+        let mut failed = manifest();
+        failed.ci = vec![checks(crate::CiStatus::Failure)];
+        let mut elsewhere = passed;
+        elsewhere.ci[0].head_sha = "b".repeat(40);
+        for changed in [failed, elsewhere] {
+            assert_ne!(changed.root().unwrap(), passed_root, "{changed:?}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_without_checks_hashes_as_it_did_before_they_were_read() {
+        let old: EvidenceManifest = serde_json::from_value(serde_json::json!({
+            "thread_id": uuid::Uuid::nil(),
+            "result": null,
+            "artifacts": [],
+            "attestations": [{"kind": "result", "tier": "attached", "attested_by": uuid::Uuid::nil()}],
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&old).unwrap()["attestations"][0]["attested_by"],
+            serde_json::json!(uuid::Uuid::nil())
+        );
+        assert!(serde_json::to_value(&old).unwrap().get("ci").is_none());
+    }
+
+    #[test]
+    fn a_check_that_finishes_is_not_the_thread_changing_its_evidence() {
+        let mut passed = manifest();
+        passed.ci = vec![checks(crate::CiStatus::Success)];
+        assert!(manifest().same_evidence(&passed));
     }
 }

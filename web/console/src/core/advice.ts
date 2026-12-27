@@ -19,15 +19,32 @@ export type Judgment = {
   concern: boolean;
 };
 
+/** The checks on one pull request the task delivers, as Maidan read them from GitHub. */
+export type Checks = {
+  repo: string;
+  pull_number: number;
+  head_sha: string;
+  status: "pending" | "success" | "failure" | "unreadable" | string;
+  failing_jobs?: string[];
+  /** Why a success is not proof that the work passed. Absent when it is. */
+  unproven?: "workflows_differ" | "no_actions_job" | "workflows_unread" | string | null;
+};
+
 export type Advice = {
+  /** Who answered: a provider, or "maidan" when failed checks settled it and no model was asked. */
   provider: string;
   model: string;
   land: Land;
   reasons: string[];
+  /** Empty when no model was asked. */
   judgments: Judgment[];
-  key_source: "workspace" | "instance";
+  checks?: Checks[];
+  key_source?: "workspace" | "instance" | null;
   cached: boolean;
 };
+
+/** Who gave the advice, as a reader sees it. */
+export const adviceBy = (advice: Pick<Advice, "provider" | "model">): string => (advice.provider === "maidan" ? "Checks on GitHub" : advice.model);
 
 export type ProviderId = "typesafe" | "openai" | "google" | "perplexity" | "cloudflare";
 
@@ -114,6 +131,9 @@ const REASON: Record<string, string> = {
   deletes_data: "It deletes stored data.",
   flags_risk: "It carries a warning from the agent about a risk.",
   tests_not_reported: "The task asks for a code change, and no passing tests are reported.",
+  ci_failed: "Checks failed on the commit it delivers.",
+  ci_running: "Checks on the commit it delivers are still running.",
+  ci_workflows_differ: "Its checks passed, but not under the base branch's workflows: it edits them, or is behind.",
 };
 
 /**
@@ -144,9 +164,11 @@ function testsReason(unsure: { codeChange: boolean; tests: boolean }): string {
  * response carries: with them, a reason that rests on an unsettled judgment
  * says it is unclear, and without them the sentence is the settled one.
  * "Does not clearly show the task was done" is true of an unsettled reading
- * as it is of a settled no, so it stands for both.
+ * as it is of a settled no, so it stands for both. Failed checks are named.
  */
-export function reasonText(reason: string, judgments: Judgment[] = []): string {
+export function reasonText(reason: string, judgments: Judgment[] = [], checks: Checks[] = []): string {
+  const failed = checks.flatMap((c) => c.failing_jobs ?? []);
+  if (reason === "ci_failed" && failed.length) return `Checks failed on the commit it delivers: ${failed.join(", ")}.`;
   const unsettled = (id: string) => judgments.some((j) => j.id === id && j.answer === "unsettled");
   if (reason === "tests_not_reported") return testsReason({ codeChange: unsettled("code_change"), tests: unsettled("tests_passed") });
   if (unsettled(reason)) return UNSETTLED_REASON[reason] ?? REASON[reason] ?? reason.replace(/_/g, " ");

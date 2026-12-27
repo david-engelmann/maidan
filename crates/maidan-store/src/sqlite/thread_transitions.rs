@@ -377,7 +377,7 @@ async fn land_in_tx(
         super::threads::charge_open_claim_in_tx(tx, thread_id).await?;
     }
     let row = sqlx::query(
-        "UPDATE maidan_threads SET state = ?, updated_at = ?,
+        "UPDATE maidan_threads SET state = ?, updated_at = ?, failed_claims = 0,
             assignee_id = CASE WHEN ? THEN NULL ELSE assignee_id END,
             assignment_expires_at = CASE WHEN ? THEN NULL ELSE assignment_expires_at END,
             claim_lease_id = CASE WHEN ? THEN NULL ELSE claim_lease_id END,
