@@ -78,3 +78,13 @@ reason = "examples/openhands: orjson via openhands-sdk/litellm, run on the user'
 id = "PYSEC-2026-4406"
 ignoreUntil = 2027-01-15T00:00:00Z
 reason = "examples/openhands: orjson via openhands-sdk/litellm, run on the user's machine; no fixed release after 3.13.0"
+
+# examples/openhands/requirements.txt. pillow comes in through the OpenHands
+# SDK, on the user's own machine; Maidan ships none of it and the recipe opens
+# no image. An ImageMath divide or modulo by -1 can crash the process. Every
+# release through 13.0.0, the newest, is affected, and the fix is merged but
+# not released. The date makes this entry come back.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-15T00:00:00Z
+reason = "examples/openhands: pillow via openhands-sdk, run on the user's machine, which calls no ImageMath; no fixed release after 13.0.0"
