@@ -1490,9 +1490,9 @@ version = "1.11.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tokio]]
-version = "1.54.1"
+version = "1.54.2"
 criteria = "safe-to-deploy"
-notes = "Security bump for RUSTSEC-2026-0386 (AsyncFd I/O safety); replaces the 1.52.3 exemption; no imported audit covers 1.54.1 yet."
+notes = "Weekly Dependabot cargo group. Source diff from 1.54.1 read: the blocking and io-uring drivers put their state back when a poll or a submit panics, a task drops its reference and its join waker through guards, and a panic while a panic payload drops is contained. The added unsafe is the existing waker access moved into those guards. No build script."
 
 [[exemptions.tokio-macros]]
 version = "2.7.0"
@@ -1520,14 +1520,14 @@ version = "0.7.18"
 criteria = "safe-to-deploy"
 
 [[exemptions.tonic]]
-version = "0.14.10"
+version = "0.14.11"
 criteria = "safe-to-deploy"
-notes = "Weekly Dependabot cargo group. Changelog and source diff from 0.14.9 scanned: a cancelled request no longer ends with END_STREAM, a unary request is checked for one message and EOS, a body that ends partway is INTERNAL. No unsafe added, no build script; the lockfile gains no crate."
+notes = "Weekly Dependabot cargo group. Source diff from 0.14.10 read: client and server TLS pick the rustls provider through one function, and certificates and identities can be built from owned bytes. No unsafe added. No build script."
 
 [[exemptions.tonic-prost]]
-version = "0.14.10"
+version = "0.14.11"
 criteria = "safe-to-deploy"
-notes = "Weekly Dependabot cargo group. Source diff from 0.14.9 read: a codec test gated to 64-bit targets and manifest lint tables. No unsafe, no build script."
+notes = "Weekly Dependabot cargo group. Source diff from 0.14.10 read: the encoder reserves the message length and writes without the fallible wrapper. No unsafe. No build script."
 
 [[exemptions.tonic-types]]
 version = "0.14.9"
@@ -1551,12 +1551,14 @@ version = "0.3.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.tracing]]
-version = "0.1.44"
+version = "0.1.45"
 criteria = "safe-to-deploy"
+notes = "Weekly Dependabot cargo group. Source diff from 0.1.44 read: the is-never check moves from the macros into one function, a pinned accessor is added, and a stray benchmark tree leaves the package. No unsafe added. No build script."
 
 [[exemptions.tracing-attributes]]
-version = "0.1.31"
+version = "0.1.32"
 criteria = "safe-to-deploy"
+notes = "Weekly Dependabot cargo group. Source diff from 0.1.31 read: syn 3 in place of syn 2, and the errors for a repeated parent or follows_from test the right argument. No unsafe added. No build script."
 
 [[exemptions.tracing-opentelemetry]]
 version = "0.34.0"
@@ -1568,8 +1570,9 @@ version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tracing-subscriber]]
-version = "0.3.23"
+version = "0.3.24"
 criteria = "safe-to-deploy"
+notes = "Weekly Dependabot cargo group. Source diff from 0.3.23 read: timestamps are written digit by digit, the JSON formatter adds an error's sources beside it, and layers in an Option or a Vec hear of their dispatcher. No unsafe added. No build script."
 
 [[exemptions.tungstenite]]
 version = "0.24.0"
