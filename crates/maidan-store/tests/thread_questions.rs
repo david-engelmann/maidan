@@ -175,11 +175,11 @@ async fn one_click_answers_and_the_holder_confirms(store: &dyn Store) {
     refused(early, "no answer to confirm");
 
     let none = store
-        .answer_thread_question(thread, asked.id, pick(2), room.person, None)
+        .answer_thread_question(thread, asked.id, pick(2), room.person, None, None)
         .await;
     assert!(matches!(none, Err(StoreError::InvalidInput(_))), "{none:?}");
     let own = store
-        .answer_thread_question(thread, asked.id, pick(0), room.agent, None)
+        .answer_thread_question(thread, asked.id, pick(0), room.agent, None, None)
         .await;
     refused(own, "whoever asked");
     assert_eq!(
@@ -194,7 +194,7 @@ async fn one_click_answers_and_the_holder_confirms(store: &dyn Store) {
         text: Some("until Friday".into()),
     };
     let (answered, message, stored) = store
-        .answer_thread_question(thread, asked.id, answer, room.person, None)
+        .answer_thread_question(thread, asked.id, answer, room.person, None, None)
         .await
         .expect("answer");
     assert_eq!(message.body, "Move to v2\n\nuntil Friday");
@@ -218,7 +218,7 @@ async fn one_click_answers_and_the_holder_confirms(store: &dyn Store) {
     assert!(room.open(store).await.is_empty(), "it waits on nobody");
 
     let again = store
-        .answer_thread_question(thread, asked.id, pick(0), room.person, None)
+        .answer_thread_question(thread, asked.id, pick(0), room.person, None, None)
         .await;
     refused(again, "already answered");
 
@@ -311,7 +311,7 @@ async fn a_question_ends_when_its_asker_moves_on(store: &dyn Store) {
     let second = put(store, thread, room.agent, "Which region?").await;
     assert_ne!(second.id, first.id);
     let old = store
-        .answer_thread_question(thread, first.id, pick(0), room.person, None)
+        .answer_thread_question(thread, first.id, pick(0), room.person, None, None)
         .await;
     refused(old, "taken back or replaced");
     assert_eq!(read(store, thread).await, Some(second.clone()));
@@ -328,7 +328,7 @@ async fn a_question_ends_when_its_asker_moves_on(store: &dyn Store) {
     .expect("move on");
     assert_eq!(read(store, thread).await, None);
     let gone = store
-        .answer_thread_question(thread, second.id, pick(0), room.person, None)
+        .answer_thread_question(thread, second.id, pick(0), room.person, None, None)
         .await;
     refused(gone, "taken back or replaced");
     assert_eq!(
@@ -410,7 +410,7 @@ async fn the_open_list_is_one_workspaces_agents_live_questions(store: &dyn Store
     // A closed task still takes messages, so its question still takes an
     // answer; it only stops asking for one.
     store
-        .answer_thread_question(closed, on_closed.id, pick(0), ours.person, None)
+        .answer_thread_question(closed, on_closed.id, pick(0), ours.person, None, None)
         .await
         .expect("a late answer on a closed task");
 }
@@ -485,8 +485,8 @@ async fn two_people_at_once_get_one_answer(store: &dyn Store) {
         let thread = room.task(store, &format!("race {round}"), room.agent).await;
         let asked = put(store, thread, room.agent, "Which?").await;
         let (a, b) = tokio::join!(
-            store.answer_thread_question(thread, asked.id, pick(0), room.person, None),
-            store.answer_thread_question(thread, asked.id, pick(1), other, None),
+            store.answer_thread_question(thread, asked.id, pick(0), room.person, None, None),
+            store.answer_thread_question(thread, asked.id, pick(1), other, None, None),
         );
         assert_eq!(
             usize::from(a.is_ok()) + usize::from(b.is_ok()),

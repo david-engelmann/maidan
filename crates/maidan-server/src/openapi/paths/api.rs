@@ -1050,6 +1050,47 @@ pub fn set_member_delivery_mode() {}
     ))]
 pub fn get_member_delivery_mode() {}
 
+/// Ask to answer questions from a Slack account
+///
+/// Slack sends that account a button, and nothing is linked before it is
+/// pressed. Only a person links one, for themselves. `409` when the workspace
+/// has not connected Slack, when Slack refused the message, or within a minute
+/// of the last request.
+#[utoipa::path(put, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    request_body = LinkSlackAccount,
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 202, body = SlackAccount),
+        (status = 400, response = BadRequest),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+        (status = 409, response = Conflict),
+    ))]
+pub fn link_slack_account() {}
+
+/// The Slack account a member answers questions from
+#[utoipa::path(get, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, body = SlackAccount),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn get_slack_account() {}
+
+/// Unlink it
+#[utoipa::path(delete, path = "/members/{id}/slack-account", tag = "members",
+    params(("id" = Uuid, Path, description = "Member id")),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 204),
+        (status = 403, response = Forbidden),
+        (status = 404, response = NotFound),
+    ))]
+pub fn unlink_slack_account() {}
+
 /// Register a Web Push subscription
 #[utoipa::path(post, path = "/members/{id}/push-subscriptions", tag = "members",
     params(("id" = Uuid, Path, description = "Member id")),

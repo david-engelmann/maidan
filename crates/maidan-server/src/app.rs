@@ -44,7 +44,7 @@ use crate::{
     mcp_notifications, mcp_stream, mcp_streamable, metrics, oauth, oidc, openapi, panic_guard,
     quota, rate_limit, reindex_ops, request_id, room_lsn, routes,
     routing::{delete, get, patch, post, put, ProblemFallbacks},
-    scim, scim_groups, server_card, session, share_consumer, slack, slash_commands,
+    scim, scim_groups, server_card, session, share_consumer, slack, slack_answers, slash_commands,
     state::AppState,
     trace_context, trace_redaction, webhooks, ws,
 };
@@ -632,6 +632,12 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/members/{id}/notifications/{nid}/snooze",
             post(routes::snooze_member_notification),
+        )
+        .route(
+            "/members/{id}/slack-account",
+            put(slack_answers::link_slack_account)
+                .merge(get(slack_answers::get_slack_account))
+                .merge(delete(slack_answers::unlink_slack_account)),
         )
         .route(
             "/members/{id}/notification-prefs",
@@ -1887,6 +1893,10 @@ pub fn router(state: AppState) -> Router {
             "/ui/api/members/{id}/delivery-mode",
             get(routes::get_member_delivery_mode),
         )
+        .route(
+            "/ui/api/members/{id}/slack-account",
+            get(slack_answers::get_slack_account),
+        )
         .route("/ui/api/members/{id}/email", get(routes::get_member_email))
         .route(
             "/ui/api/web-push/vapid-public-key",
@@ -2082,6 +2092,11 @@ pub fn router(state: AppState) -> Router {
             put(routes::set_member_delivery_mode),
         )
         .route(
+            "/ui/api/members/{id}/slack-account",
+            put(slack_answers::link_slack_account)
+                .merge(delete(slack_answers::unlink_slack_account)),
+        )
+        .route(
             "/ui/api/members/{id}/email",
             put(routes::set_member_email).merge(delete(routes::delete_member_email)),
         )
@@ -2170,6 +2185,11 @@ pub fn router(state: AppState) -> Router {
         // request signature (verified in-handler), not a Maidan bearer. Returns
         // 404 unless the projector is configured.
         .route("/integrations/slack/events", post(slack::slack_events))
+        // A button pressed in Slack, signed the same way.
+        .route(
+            "/integrations/slack/interactive",
+            post(slack_answers::slack_interactive),
+        )
         // GitHub projector ingress: unauthed — GitHub authenticates via its
         // X-Hub-Signature-256, verified in-handler. 404 unless configured.
         .route("/integrations/github/events", post(github::github_events))
@@ -2183,6 +2203,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/workspaces/{wid}/connections/slack/events",
             post(slack::workspace_slack_events),
+        )
+        .route(
+            "/workspaces/{wid}/connections/slack/interactive",
+            post(slack_answers::workspace_slack_interactive),
         )
         .route(
             "/integrations/deploys/events",

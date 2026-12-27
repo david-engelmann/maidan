@@ -474,7 +474,11 @@ and keeps the token.
   Maidan answers Slack's URL check. The `signing_secret` is the one on the
   app's Basic Information page. Under Subscribe to bot events, add
   `message.channels`, and `message.groups` for private channels. Invite the bot
-  to each channel it should read.
+  to each channel it should read. To let people
+  [answer questions from Slack](Integration%20Reference.md#answering-from-slack),
+  turn on Interactivity and set its request URL to
+  `$MAIDAN_URL/workspaces/$WORKSPACE_ID/connections/slack/interactive`. The
+  server's own app uses `$MAIDAN_URL/integrations/slack/interactive`.
 - **Linear** has no inbound URL.
 
 Each inbound route needs no bearer token. It answers `404`, with one fixed body,

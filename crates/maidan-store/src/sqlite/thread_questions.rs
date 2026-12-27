@@ -3,8 +3,9 @@
 
 use chrono::{DateTime, Utc};
 use maidan_types::{
-    ContentKeyring, DmConversationId, MemberId, Message, MessageId, NewMessage, NewQuestionAnswer,
-    QuestionAnswer, QuestionAsk, QuestionId, StoredEvent, ThreadId, ThreadQuestion, WorkspaceId,
+    ContentKeyring, DmConversationId, MemberId, Message, MessageId, MessageProvenance, NewMessage,
+    NewQuestionAnswer, QuestionAnswer, QuestionAsk, QuestionId, StoredEvent, ThreadId,
+    ThreadQuestion, WorkspaceId,
 };
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
@@ -129,6 +130,7 @@ pub async fn answer(
     answer: NewQuestionAnswer,
     answered_by: MemberId,
     dm_conversation_id: Option<DmConversationId>,
+    via: Option<MessageProvenance>,
 ) -> Result<(ThreadQuestion, Message, StoredEvent), StoreError> {
     let mut tx = super::tx::begin_write(pool).await?;
     messages::refuse_post_in_tx(&mut tx, thread_id).await?;
@@ -164,7 +166,8 @@ pub async fn answer(
         content: None,
     };
     let (message, stored) =
-        messages::insert_with_event_in_tx(&mut tx, keys, new, dm_conversation_id, None).await?;
+        messages::insert_with_event_in_tx(&mut tx, keys, new, dm_conversation_id, via.as_ref())
+            .await?;
     let row = sqlx::query(
         "UPDATE maidan_thread_questions
          SET answered_at = ?2, answered_by = ?3, chosen = ?4, message_id = ?5

@@ -1542,6 +1542,35 @@ pub async fn answer_thread_question(
             "only a person, acting for themselves, answers a question".into(),
         ));
     }
+    let answer = maidan_types::NewQuestionAnswer {
+        option: body.option,
+        text: body.text,
+    };
+    post_question_answer(
+        &state,
+        ctx.workspace_id,
+        thread_id,
+        body.question_id,
+        answer,
+        member.id,
+        None,
+    )
+    .await
+    .map(Json)
+}
+
+/// Record a person's answer and tell the task. The caller has checked that
+/// `answered_by` is that person and may read the thread; `via` names the
+/// bridge they answered through.
+pub(crate) async fn post_question_answer(
+    state: &AppState,
+    workspace_id: WorkspaceId,
+    thread_id: ThreadId,
+    question_id: maidan_types::QuestionId,
+    answer: maidan_types::NewQuestionAnswer,
+    answered_by: MemberId,
+    via: Option<maidan_types::MessageProvenance>,
+) -> ApiResult<ThreadQuestion> {
     let dm_conversation_id = state
         .store
         .dm_conversation_for_thread(thread_id)
@@ -1551,18 +1580,16 @@ pub async fn answer_thread_question(
         .store
         .answer_thread_question(
             thread_id,
-            body.question_id,
-            maidan_types::NewQuestionAnswer {
-                option: body.option,
-                text: body.text,
-            },
-            member.id,
+            question_id,
+            answer,
+            answered_by,
             dm_conversation_id,
+            via,
         )
         .await?;
-    publish_stored(&state, stored).await;
-    super::publish_routed_mentions(&state, thread_id, ctx.workspace_id, &message).await;
-    Ok(Json(question))
+    publish_stored(state, stored).await;
+    super::publish_routed_mentions(state, thread_id, workspace_id, &message).await;
+    Ok(question)
 }
 
 /// `GET /threads/:id/status` — the thread's active status declaration, or

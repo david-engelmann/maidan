@@ -108,6 +108,7 @@ pub mod session;
 pub mod share_consumer;
 pub mod shutdown;
 pub mod slack;
+pub mod slack_answers;
 pub mod slash_commands;
 pub mod stall;
 pub mod state;

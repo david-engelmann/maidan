@@ -426,6 +426,24 @@
     "surface": "http"
   },
   {
+    "method": "PUT",
+    "path": "/members/{id}/slack-account",
+    "capability": "member:self",
+    "surface": "http"
+  },
+  {
+    "method": "GET",
+    "path": "/members/{id}/slack-account",
+    "capability": "workspace:read",
+    "surface": "http"
+  },
+  {
+    "method": "DELETE",
+    "path": "/members/{id}/slack-account",
+    "capability": "member:self",
+    "surface": "http"
+  },
+  {
     "method": "POST",
     "path": "/members/{id}/push-subscriptions",
     "capability": "workspace:read",

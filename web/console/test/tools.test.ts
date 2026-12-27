@@ -14,6 +14,7 @@ import {
   deliveryQuery,
   deliveryState,
   emailRefusal,
+  slackLine,
   formatBytes,
   holds,
   isSha,
@@ -258,4 +259,11 @@ test("a refused first-admin mint says what to do instead, never the server's set
   for (const d of ["first-admin session mint is disabled (MAIDAN_OIDC_FIRST_ADMIN)", "OIDC is not enabled", null]) {
     assert.doesNotMatch(mintAdminRefusal(d), /MAIDAN_|OIDC/);
   }
+});
+
+test("a Slack account reads as linked only once its holder confirmed", () => {
+  assert.equal(slackLine(null), "No Slack account linked.");
+  const asked = { slack_user_id: "U012AB3CD", requested_at: "2026-12-26T10:00:00Z" };
+  assert.match(slackLine(asked), /^Waiting for U012AB3CD/);
+  assert.equal(slackLine({ ...asked, confirmed_at: "2026-12-26T10:01:00Z" }), "Linked: U012AB3CD");
 });

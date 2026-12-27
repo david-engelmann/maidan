@@ -1343,6 +1343,17 @@ async fn write_notification(
                 deliver_notification_email(&st, workspace_id, member_id, kind, source_log_id).await;
             });
         }
+        // Only a question is notified as this kind.
+        if let (EventKind::StatusDeclared, Some(thread_id)) = (kind, thread_id) {
+            crate::slack_answers::queue_question(
+                state,
+                workspace_id,
+                member_id,
+                thread_id,
+                source_log_id,
+            )
+            .await;
+        }
         // Web Push: notify iff no live WS (gated inside). A failed send is queued.
         if state.web_push.is_some() {
             let st = state.clone();
