@@ -69,6 +69,7 @@ export type ToolProfile = { id: ToolProfileId; label: string; path: string };
 export const WORKER_TOOLS: readonly string[] = [
   "acknowledge_claim",
   "amend_plan",
+  "checkpoint_claim",
   "claim_next_thread",
   "claim_next_workspace_thread",
   "declare_status",

@@ -115,18 +115,19 @@ async fn run_suite(store: &dyn Store) -> uuid::Uuid {
                 produced_by: worker,
             }),
             artifacts: vec![HELD.to_string()],
+            ci: Vec::new(),
             attestations: vec![
                 EvidenceAttestation {
                     kind: EvidenceKind::Result,
                     sha256: Some(result_sha256(&result).expect("hash")),
                     tier: AttestationTier::SelfReported,
-                    attested_by: worker,
+                    attested_by: Some(worker),
                 },
                 EvidenceAttestation {
                     kind: EvidenceKind::Artifact,
                     sha256: Some(HELD.to_string()),
                     tier: AttestationTier::SelfReported,
-                    attested_by: worker,
+                    attested_by: Some(worker),
                 },
             ],
         }

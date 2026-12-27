@@ -152,7 +152,7 @@ pub fn notification_visible_to(member: &str, dm_channel: &str) -> String {
 ///
 /// An artifact is read through the places that reference it: a thread link
 /// (`maidan_thread_artifacts`, review evidence included), a land-gate
-/// verdict, and a message whose metadata names it. Every one of those must
+/// verdict, a run record, and a message whose metadata names it. Every one of those must
 /// sit on a thread the member can read ([`readable_thread`]). One the member
 /// cannot read hides the artifact, so linking a sha somewhere public never
 /// unlocks what a private channel or a DM holds. An artifact referenced
@@ -204,6 +204,11 @@ pub fn artifact_visible_to(
         "vis_verdict",
         &format!("vis_verdict.artifact_sha = {ref_alias}.sha256"),
     );
+    let run = hidden_by(
+        "maidan_run_records",
+        "vis_run",
+        &format!("vis_run.sha256 = {ref_alias}.sha256"),
+    );
     let message = hidden_by(
         "maidan_messages",
         "vis_m",
@@ -217,6 +222,6 @@ pub fn artifact_visible_to(
                   WHERE vis_reader.id = {member}
                     AND vis_reader.workspace_id = {ref_alias}.workspace_id)
           AND ({ref_alias}.uploaded_by = {member}
-               OR NOT ({link} OR {gate} OR {verdict} OR {message})))"
+               OR NOT ({link} OR {gate} OR {verdict} OR {run} OR {message})))"
     )
 }

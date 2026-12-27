@@ -270,10 +270,6 @@ def read_args(tool):
     schema = tool["inputSchema"]
     args = {a: IDS[a] for a in schema.get("required", []) if a in IDS}
     args.update(READ_ARGS.get(tool["name"], {}))
-    # Advice reads a result, so it is asked about the task the write flow
-    # handed to review.
-    if tool["name"] == "advise_land_gate" and DELIVERED:
-        args["thread_id"] = DELIVERED[0]
     if "timeout_ms" in schema.get("properties", {}):
         args.setdefault("timeout_ms", 1)
     return args
@@ -316,6 +312,7 @@ def write_flow():
     claim = step("claim_next_thread", {"channel_id": work}, wk) or {}
     claimed, lease = claim.get("id"), claim.get("claim_lease_id")
     step("acknowledge_claim", {"thread_id": claimed, "claim_lease_id": lease}, wk)
+    step("checkpoint_claim", {"thread_id": claimed, "claim_lease_id": lease, "next_step": "sweep on"}, wk)
     step("renew_claim", {"thread_id": claimed, "claim_lease_id": lease, "lease_secs": 600}, wk)
     step("declare_status", {"thread_id": claimed, "status": "working", "note": "sweep"}, wk)
     step("set_thread_footprint", {"thread_id": claimed, "repo": "o/r", "mode": "shared"}, wk)
@@ -534,6 +531,9 @@ def catalog_flow():
     w("watch_pull", {"workspace_id": ws, "repo": "o/r", "pull_number": 1})
     w("register_thread_pull", {"thread_id": t, "repo": "o/r", "pull_number": 2})
     delivered = DELIVERED[0] if DELIVERED else t
+    # Advice reads a result, so it is asked about the task the write flow
+    # handed to review.
+    w("advise_land_gate", {"thread_id": delivered})
     deliveries = must("list_result_deliveries", {"thread_id": delivered})
     deliveries = deliveries.get("deliveries", deliveries) if isinstance(deliveries, dict) else deliveries
     delivery = deliveries[0]["id"] if deliveries else str(uuid.uuid4())

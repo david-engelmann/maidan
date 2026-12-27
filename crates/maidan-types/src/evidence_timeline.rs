@@ -135,6 +135,7 @@ impl EvidenceTimeline {
                 _ => None,
             },
             artifacts: current_artifacts,
+            ci: Vec::new(),
             attestations: Vec::new(),
         };
         let evidence_changed_since_review = sources
@@ -234,10 +235,12 @@ mod tests {
                 thread_id: thread,
                 result,
                 artifacts: artifacts.iter().map(|s| s.to_string()).collect(),
+                ci: Vec::new(),
                 attestations: Vec::new(),
             },
             evidence_root: format!("root-{at}"),
             self_reported_only: false,
+            after_checks: false,
             created_at: t(at),
         }
     }

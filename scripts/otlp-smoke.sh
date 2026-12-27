@@ -54,6 +54,15 @@ for _ in $(seq 1 20); do
     "http://localhost:${PORT}/me" >/dev/null 2>&1 || true
 done
 
+# One claim, taken, worked under and released: its span and the harness's calls
+# must reach the collector as one trace. Waits for them itself, up to a minute.
+export MAIDAN_DEV_ADMIN_TOKEN="${DEV_ADMIN_TOKEN}"
+if ! python3 scripts/otlp-claim-trace.py "http://localhost:${PORT}" -- \
+  "${COMPOSE[@]}" logs otel-collector; then
+  "${COMPOSE[@]}" logs maidan-otlp | tail -n 50 || true
+  exit 1
+fi
+
 # Metrics push interval is 2s; the trace batch processor flushes ~5s. Give margin.
 sleep 12
 

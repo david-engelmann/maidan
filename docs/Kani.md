@@ -1,11 +1,14 @@
 # Kani proofs
 
 Bounded proofs. They run locally with the commands below, and the nightly
-workflow's `kani` job runs the same two `cargo kani` invocations
-(`scripts/kani-proofs.sh`'s halves, through the official Kani action,
-pinned to kani-verifier 0.68.0). A failing proof fails that job; the
+workflow's `kani` job runs the same script once the official Kani action has
+installed kani-verifier 0.68.0. A failing proof fails that job; the
 proofs are not on the per-PR required checks, because Kani's toolchain is
 large and a proof run takes minutes.
+
+The script first runs a proof that is false on purpose
+(`scripts/fixtures/planted`, `n < u8::MAX`), and stops unless Kani fails it. It
+then checks that Kani verified as many harnesses as each crate's source holds.
 
 | Property | Where | Bound |
 |---|---|---|

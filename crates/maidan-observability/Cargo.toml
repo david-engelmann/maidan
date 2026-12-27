@@ -35,13 +35,16 @@ metrics = "0.24"
 metrics-util = "0.20"
 metrics-exporter-opentelemetry = { version = "0.2.2", optional = true }
 maidan-types = { path = "../maidan-types" }
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-opentelemetry = { version = "0.34", optional = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json"] }
 
 [dev-dependencies]
+chrono.workspace = true
 opentelemetry_sdk = { version = "0.33", features = ["metrics", "testing"] }
+uuid.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

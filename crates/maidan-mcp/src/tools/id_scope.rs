@@ -106,6 +106,7 @@ const THREAD_SCOPED_TOOLS: &[&str] = &[
     "unassign_thread",
     "renew_claim",
     "acknowledge_claim",
+    "checkpoint_claim",
     "release_claim",
     "set_thread_footprint",
     "set_thread_attributes",
@@ -460,6 +461,7 @@ const ROWS: &[Row] = &[
             "report_usage",
             "renew_claim",
             "acknowledge_claim",
+            "checkpoint_claim",
             "release_claim",
             "set_thread_result",
         ],
@@ -468,6 +470,13 @@ const ROWS: &[Row] = &[
         "lease_id",
         IdCheck::Exempt(FENCING_TOKEN),
         &["submit_plan", "amend_plan"],
+    ),
+    row(
+        "answer_received",
+        IdCheck::Exempt(
+            "only confirms the question on the call's own thread_id; any other conflicts",
+        ),
+        &["declare_status"],
     ),
     row(
         "usage_report_id",

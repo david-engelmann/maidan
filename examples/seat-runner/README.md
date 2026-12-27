@@ -1,8 +1,9 @@
 # Seat runner: keep session seats claiming
 
 Session work sits unclaimed until someone starts a harness run. `seat_runner.py`
-keeps N seats on the queue, one task per harness run, with the checks a
-harness sandbox cannot do for itself. It needs only Python 3.11+.
+keeps N seats on the queue, one task per harness run, each in a working copy
+of its own, with the checks a harness sandbox cannot do for itself. It needs
+only Python 3.11+ and git.
 
 ```sh
 export MAIDAN_TOKEN="$(cat ~/.config/maidan/seat-token)"
@@ -32,17 +33,22 @@ seat, an 8 GB harness cap, a load ceiling at the CPU count. Tune them.
 Each seat takes the configured repositories in turn. For each run:
 
 1. **Host check, outside the sandbox.** The 15-minute load is under
-   `host.max_load15` and the checkout's disk has `host.min_free_gb` free.
-   Codex's `workspace-write` sandbox denies `ps`, so it can't check either.
-2. **Queue poll.** `GET /workspaces/{wid}/queue-depth?engine=session&repo=…`.
-   If nothing is ready for this seat, there is no run, because a harness run
-   costs money.
+   `host.max_load15` and `host.min_free_gb` is free where the checkout and the
+   copies are. Codex's `workspace-write` sandbox denies `ps`, so it can't
+   check either.
+2. **Queue poll.**
+   `GET /workspaces/{wid}/queue-depth?engine=session&repo=…&claimable_by=me`:
+   what `claim-next` would hand this seat. If nothing is ready, there is no
+   run, because a harness run costs money.
 3. **Preflight.** The repo's `preflight` commands (the toolchain's version,
    then the repository's own narrow check) run under `capped`, outside the
    sandbox, with the seat token and every `maidan.secret_env` variable
    removed from their environment, since they run code from the checkout.
    If one fails, nothing is claimed.
-4. **Claim.** `POST /workspaces/{wid}/threads/claim-next` with
+4. **A working copy.** The run gets a clone of the checkout, at the newest
+   `base`, with the repo's `setup` commands run in it
+   ([Working copies](#working-copies)). If that fails, nothing is claimed.
+5. **Claim.** `POST /workspaces/{wid}/threads/claim-next` with
    `engine: "session"` and the repo, then acknowledge. Each carries one
    `Idempotency-Key` across up to `maidan.claim_attempts` tries, retried on
    no answer (including one cut short or not JSON), 408, 429, 5xx and a key
@@ -58,19 +64,110 @@ Each seat takes the configured repositories in turn. For each run:
    footprint: its `repo` attribute is enough. The review child Maidan spawns
    carries its change's `repo` and `engine`, and a review a producer files
    can name `repo` the same way.
-5. **Harness.** The whole harness process runs under
+6. **Harness.** The whole harness process runs in the copy, under
    `capped --time run_secs --mem-gb run_mem_gb`. A cap inside the sandbox
-   could not measure anything. The harness gets the prompt
+   could not measure anything. One that [stalls](#a-run-that-does-not-finish)
+   is killed. The harness gets the prompt
    ([`prompt.md`](prompt.md), or its kind's), plus the thread and lease, so
    it starts at the runbook's "3. Read the task". [Harnesses](#harnesses)
    has each command line. The harness gets the seat token in its
    environment, because each one's MCP config reads it from `token_env`;
    set `harness.pass_token = false` if your Codex connects some other way.
-6. **Release.** The claim is always released, whether the harness finished,
+7. **What it left.** Commits and uncommitted files are saved in the checkout
+   and the copy is removed. A run that did not finish leaves a
+   [checkpoint](#a-run-that-does-not-finish).
+8. **Release.** The claim is always released, whether the harness finished,
    crashed, hit a cap or was stopped, and only after every process the run
    started is dead. A claim the harness already released answers 409, which
    is fine. A release the server does not answer is retried
    `maidan.release_attempts` times with doubling backoff.
+
+## Working copies
+
+Two seats can work one repository at once, and neither touches the checkout
+you work in. Before each claim the runner fetches `origin` in the checkout and
+clones it into `harness.state_dir` (default
+`~/.local/state/maidan-seat-runner`), hard-linking its objects, so the clone is
+quick and small when both are on one disk. The copy starts detached at
+`base` (default: `origin`'s default branch), with the checkout's remotes,
+identity, credentials and hooks, but no local branch.
+
+```toml
+[[repos]]
+repo = "owner/name"
+checkout = "~/src/name"
+preflight = [["cargo", "--version"]]
+base = "origin/dev"
+# A copy holds only what git tracks. `setup` runs in it, outside the sandbox,
+# without the seat token; $SEAT_CHECKOUT is the checkout.
+setup = [["sh", "-c", "cp -R $SEAT_CHECKOUT/node_modules ."]]
+```
+
+Point a slow build at shared state, or every run builds from nothing: for
+Cargo, `env = { CARGO_TARGET_DIR = "/abs/target" }` under `[harness]` and the
+same path in the repo's `writable_roots`.
+
+**Why a clone and not `git worktree`.** A linked worktree shares the
+checkout's `.git`. To commit there, a harness must be able to write that
+directory, its hooks and `core.fsmonitor` included, and those run outside the
+sandbox the next time you use git in the checkout. Codex keeps `.git`
+read-only for that reason, so its commits fail. A clone has a `.git` of its
+own, which the runner makes writable for Codex, and which is removed after the
+run. The runner itself never runs git with the settings of a copy a harness
+has had.
+
+**Nothing is thrown away.** After a run, commits that `origin` does not have
+are kept in the checkout, with the uncommitted files as one more commit on
+top, at `refs/maidan-seat/<thread>/<run>/unfinished`, or `finished` when the
+harness ended well. Ignored files, such as build output, are not kept. If git
+cannot hold all of it (another repository inside, several stashes, over 200 MB
+uncommitted) or the save fails, the copy stays where it is and the run's log
+line says `kept` and `kept_why`. When the same machine takes the same task
+again, the harness is told of the last unfinished one and starts from the
+base.
+
+```sh
+git for-each-ref refs/maidan-seat                 # what is kept
+git log -p <ref> --not --remotes=origin           # read one
+git update-ref -d <ref>                           # drop one
+```
+
+Read a copy that stayed through the checkout (`git --work-tree=<copy> diff
+<ref>`), not with git inside it: its `.git` is whatever the harness left.
+
+## A run that does not finish
+
+- **It stalls.** A harness that prints nothing for `caps.stall_secs` (default
+  1200, 0 turns it off) while its processes use under 5% of one CPU is killed,
+  rather than renewed until `run_secs`. A long build uses CPU, so it is not a
+  stall. The outcome is `stalled`.
+- **Its claim is gone.** When a renewal is refused and the task is still to do,
+  somebody else has it: the harness is killed and the outcome is `lost_claim`.
+  After the harness has handed the task over, a refused renewal means nothing,
+  and it is left to finish.
+- **It runs out of quota.** Each harness says so in words
+  ([`limits.py`](limits.py) reads them, and Claude Code's `rate_limit_event`).
+  The claim is released with `decline: "no_capacity"` and `until`, the time
+  the harness gave, so the task goes to someone else at once and Maidan offers
+  this member nothing until then. Every seat of the runner waits with it,
+  because they spend one account. Without a time, both wait 30 minutes.
+- **It leaves a checkpoint.** When a run ends badly, or is stopped, and left
+  work, the runner writes the claim's checkpoint before it releases: why the
+  run ended and how much it left. It names no path of this machine. If the
+  harness wrote its own under this claim, that one stands. A run that left
+  nothing leaves no checkpoint.
+- **It keeps a transcript, where the workspace asks for one.** What the
+  harness printed goes to the claim as a [run record](../run-record/), without
+  its secrets, before the release. The run's log line says `record` and its
+  digest. Workspaces ask for none unless an administrator turns it on.
+- **It pushes only if you ask.** `push_unfinished = "seat-unfinished/"` on a
+  repo pushes what the run left, uncommitted files included, to a branch of
+  that prefix on `origin`, and the checkpoint names the branch and commit, so
+  a seat on another machine can go on from it. The checkout's own `pre-push`
+  hook runs.
+- **It keeps failing.** After three unfinished runs of one task on this
+  machine, the release says `decline: "unworkable"`, and the task goes to
+  another member.
 
 ## Harnesses
 
@@ -83,22 +180,21 @@ written for the run and removed after it.
 
 | `name` | Command | Maidan connection |
 |---|---|---|
-| `codex` | `codex exec -m <model> --sandbox workspace-write --ephemeral -c mcp_servers.maidan.default_tools_approval_mode="approve" -c sandbox_workspace_write.writable_roots=[…] <prompt>` | `~/.codex/config.toml` ([`config.toml`](../codex/config.toml): `bearer_token_env_var`) |
-| `claude` | `claude -p <prompt> --model <model> --permission-mode acceptEdits --allowedTools 'mcp__maidan__*' --strict-mcp-config --mcp-config <json> --settings <json> --no-session-persistence --add-dir <root>…` | Inline in `--mcp-config`, so no file holds it: an `http` server whose `headersHelper` prints `Authorization: Bearer` from `token_env` |
+| `codex` | `codex exec -m <model> --sandbox workspace-write --ephemeral -c mcp_servers.maidan.default_tools_approval_mode="approve" -c sandbox_workspace_write.writable_roots=[<copy>/.git, …] <prompt>` | `~/.codex/config.toml` ([`config.toml`](../codex/config.toml): `bearer_token_env_var`) |
+| `claude` | `claude -p <prompt> --model <model> --output-format stream-json --verbose --permission-mode acceptEdits --allowedTools 'mcp__maidan__*' --strict-mcp-config --mcp-config <json> --settings <json> --no-session-persistence --add-dir <root>…` | Inline in `--mcp-config`, so no file holds it: an `http` server whose `headersHelper` prints `Authorization: Bearer` from `token_env` |
 | `gemini` | `gemini -p <prompt> -m <model> --approval-mode yolo --sandbox --allowed-mcp-server-names maidan --include-directories <roots>` | A settings file the runner writes for the run (below) |
-| `zcode` | `zcode --prompt <prompt> --cwd <checkout> --mode guarded --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --no-color` | A runtime config in a private `HOME` the runner writes for the run ([below](#zcode)) |
+| `zcode` | `zcode --prompt <prompt> --cwd <copy> --mode guarded --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --no-color` | A runtime config in a private `HOME` the runner writes for the run ([below](#zcode)) |
 
 - **Claude Code.** `--strict-mcp-config` drops every other MCP server.
   `--settings` turns on Claude Code's Bash sandbox, with no retry outside it
   and a refusal to start where it is unavailable (`failIfUnavailable`).
-  Sandboxed commands write to the checkout, the temp directory and each
+  Sandboxed commands write to the copy, the temp directory and each
   `--add-dir`, and reach only `harness.allowed_domains` (default: the Maidan
   host; add `github.com` or a package registry when the preflight's
   toolchain needs them). `acceptEdits` takes file edits without asking.
 - **Gemini CLI.** Gemini reads MCP servers only from a settings file. The
   runner writes one per run, `settings.json` with mode 0600 in a fresh 0700
-  directory under `harness.state_dir` (default
-  `$TMPDIR/maidan-seat-runner-<uid>`), and points
+  directory under `harness.state_dir`, and points
   `GEMINI_CLI_SYSTEM_SETTINGS_PATH` at it. It holds Maidan's URL and
   `"Authorization": "Bearer ${MAIDAN_TOKEN}"`, the variable's name and not
   the token, which Gemini expands from its environment. The directory is
@@ -106,7 +202,7 @@ written for the run and removed after it.
   finished, crashed, hit a cap or was stopped; a runner that is itself
   SIGKILLed leaves it, and the next runner to start removes it.
   `GEMINI_CLI_TRUST_WORKSPACE=true` skips the folder-trust check nobody
-  could answer. On macOS `--sandbox` is Seatbelt, which makes the checkout
+  could answer. On macOS `--sandbox` is Seatbelt, which makes the copy
   and at most five `--include-directories` writable, so a gemini repo takes
   at most five `writable_roots`.
 - **Endpoint.** `harness.mcp_path` picks the endpoint for `claude`,
@@ -124,7 +220,7 @@ the GLM coding plan's native harness. Its CLI has no flag for the model or
 for a config file (`--model` and `--settings` do not exist; its CLI
 reference says not to invent them), so the runner writes two files per run,
 each 0600, under a fresh 0700 directory in `harness.state_dir` and never in
-the checkout:
+the checkout or the copy:
 
 - **The provider file,** `provider_config.json`, which
   `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` points at: one personal provider
@@ -170,6 +266,16 @@ says (Node and pnpm at the versions in its `mise.toml`):
 or the single-file build (`pnpm --filter @zcode/cli sea --target
 darwin-arm64`) as `bin`. Z.ai publishes no package: the `zcode-cli` on npm
 is not theirs.
+
+## Traces
+
+If your Maidan exports traces, each task is one trace, and a claim is one span
+in it, as long as the claim was. The runner puts the run under that span: it
+sends `traceparent` with its own calls for the claim, sets `TRACEPARENT` in the
+harness's environment, and adds the header to the harness's Maidan server where
+the runner writes that config (not for Codex). Claude Code reads `TRACEPARENT`
+in `-p` runs when its own tracing is on; set that up under `[harness] env`, and
+send it to the same collector. A harness that does not read it ignores it.
 
 ## Providers and families
 
@@ -241,12 +347,15 @@ fired (`timed_out`), 137 means the memory cap fired (`out_of_memory`), and
 anything else is the command's own code. `capped` does not forward SIGTERM to
 its command, so the runner signals the whole process tree itself.
 
-Each run writes one JSON line to stdout. It has `seat`, `repo` and
-`outcome`, plus `thread`, `exit` and `release` when a claim was taken. The
-outcome is one of `ran`, `no_work`, `host_busy`, `preflight_failed`,
-`timed_out`, `out_of_memory`, `failed`, `claim_failed`, `ack_failed`,
-`queue_unreachable`, `queue_unreadable`, `stopped` or `error`, with
-`detail` saying why when it is a failure. `queue_unreadable` is a
+Each run writes one JSON line to stdout, and what the repo's commands and the
+harness print goes to stderr. The line has `seat`, `repo` and `outcome`, plus
+`thread`, `exit` and `release` when a claim was taken, and `commits`, `files`,
+`saved`, `kept`, `checkpoint` and `until` when they apply. The outcome is one
+of `ran`, `no_work`, `host_busy`, `preflight_failed`, `copy_failed`,
+`setup_failed`, `timed_out`, `out_of_memory`, `stalled`, `lost_claim`, `no_capacity`,
+`failed`, `claim_failed`, `ack_failed`, `queue_unreachable`,
+`queue_unreadable`, `stopped` or `error`, with `detail` saying why when it is a
+failure. `queue_unreadable` is a
 queue-depth answer without a whole-number `ready`: it is not read as an empty
 queue. An unreachable server or an unexpected error is logged and the seat
 carries on after `idle_secs`. Every request gives up after
@@ -256,7 +365,8 @@ SIGTERM or SIGINT stops every seat. Each running harness and everything
 below it gets SIGTERM, then SIGKILL after `kill_grace_secs`, and only then is
 its claim released. `--once` does one run per seat and exits 0. A runner that
 is itself SIGKILLed or crashes cannot release; `maidan.lease_secs` bounds how
-long such a claim stays held.
+long such a claim stays held. The next runner to start saves what its copies
+held, once their harnesses are dead, and logs each as `swept`.
 
 Use an `https` URL for any server that is not on loopback: the runner warns
 otherwise, because the bearer token would cross the network in clear.
@@ -300,6 +410,18 @@ check that:
   starting the harness;
 - a harness that ignores SIGTERM is SIGKILLed before its claim is released;
 - the preflight never sees the seat token or `secret_env`;
+- two seats work one repository at once, each in its own copy, and the
+  checkout is untouched;
+- commits, uncommitted files, stashes and other branches are saved, what git
+  cannot hold keeps the copy, and a setting or hook a harness planted in its
+  copy never runs;
+- a harness that stops making progress is killed, and one that prints or
+  computes is not;
+- an unfinished run with work leaves one checkpoint before its release, one
+  without leaves none, and the harness's own stands;
+- a spent quota, in each harness's words, releases with `no_capacity` and
+  holds every seat until it is back, and a run that only talked about limits
+  does not;
 - each harness (`codex`, `claude`, `gemini`, `zcode`) builds its command,
   and `codex`'s is unchanged;
 - the seat token and a model key are on no command line and in no file a

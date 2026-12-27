@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# The nightly mutation job's two halves: plan the store's shards, and report a
-# shard's outcome. `.github/workflows/nightly.yml` runs both; either runs
-# locally too.
+# The nightly mutation jobs' three parts: prove the tool finds a planted fault,
+# plan the store's shards, and report a shard's outcome.
+# `.github/workflows/nightly.yml` runs them; each runs locally too.
+#
+#   scripts/mutants.sh canary
+#       Mutates scripts/fixtures/planted, where one function has a test and one
+#       has none, and fails unless cargo-mutants catches the first's mutants
+#       and misses the second's. Then hands `report` a run that tested nothing,
+#       which it must refuse.
 #
 #   scripts/mutants.sh plan [BASE [FIRST_SHARD]]
 #       The store is mutated only where it changed: the diff of
@@ -18,7 +24,8 @@
 #       $GITHUB_STEP_SUMMARY, or stdout. Missed and timed-out mutants are
 #       findings: they are listed and warned about, and the report passes. An
 #       empty EXIT_CODE means cargo-mutants never finished (the step's time
-#       limit ended it); that, a failed baseline or any other error fails.
+#       limit ended it); that, a run that tested no mutant, a failed baseline
+#       or any other error fails.
 #
 # The per-shard size comes from a measured sample; docs/Conventions.md
 # ("Nightly mutation testing") has the numbers and how to remeasure.
@@ -42,6 +49,25 @@ output() {
     echo "$1" >>"$GITHUB_OUTPUT"
   fi
   echo "$1"
+}
+
+canary() {
+  local out code=0 caught missed
+  out="$(mktemp -d)"
+  cargo mutants --dir scripts/fixtures/planted --output "$out" --no-shuffle --timeout 60 || code=$?
+  caught="$(grep -cw tested "$out/mutants.out/caught.txt" || true)"
+  missed="$(grep -cw untested "$out/mutants.out/missed.txt" || true)"
+  # cargo-mutants exits 2 when a mutant was missed, as the untested one is.
+  if [[ "$code" != 2 || "${caught:-0}" == 0 || "${missed:-0}" == 0 ]]; then
+    echo "::error title=mutation canary::cargo-mutants exited $code with ${caught:-0} planted mutants caught and ${missed:-0} missed; it must catch the tested ones and miss the untested ones"
+    exit 1
+  fi
+  if (GITHUB_STEP_SUMMARY=/dev/null report canary 0 "$out/nothing") >/dev/null; then
+    echo "::error title=mutation canary::the report passed a run that tested no mutant"
+    exit 1
+  fi
+  rm -rf "$out"
+  echo "Planted faults: $caught mutants of a tested function caught, $missed of an untested one missed, as they should be." | summary
 }
 
 plan() {
@@ -125,6 +151,11 @@ report() {
     done
   } | summary
 
+  if [[ -n "$code" && "$code" != 4 && "$tested" == 0 ]]; then
+    echo "::error title=mutants in $label::cargo-mutants exited $code and tested no mutant"
+    exit 1
+  fi
+
   # cargo-mutants: 0 every mutant caught, 2 some missed, 3 some timed out,
   # 4 the unmutated tree failed its tests, anything else an error.
   case "$code" in
@@ -148,7 +179,8 @@ report() {
 }
 
 case "${1:-}" in
+  canary) canary ;;
   plan) shift; plan "$@" ;;
   report) shift; report "$@" ;;
-  *) echo "usage: $0 plan [BASE [FIRST_SHARD]] | report LABEL EXIT_CODE [MUTANTS_OUT]" >&2; exit 2 ;;
+  *) echo "usage: $0 canary | plan [BASE [FIRST_SHARD]] | report LABEL EXIT_CODE [MUTANTS_OUT]" >&2; exit 2 ;;
 esac

@@ -3,7 +3,7 @@ use maidan_types::{
     ApprovalConfirmation, ApprovalGate, ApprovalGateId, ApprovalGateKind, ApprovalGateState,
     ApprovalPolicy, ApprovalRisk, ConfirmOutcome, Event, GateDecisionVia, MemberId,
     NewApprovalConfirmation, NewApprovalGate, StoredEvent, ThreadId, WorkspaceId, DM_CHANNEL_NAME,
-    REVIEW_ROUND_HELD_REASON,
+    FAILED_CLAIMS_HELD_REASON, REVIEW_ROUND_HELD_REASON,
 };
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
@@ -64,12 +64,14 @@ async fn create_in_tx(
     row_to_gate(&row)
 }
 
-/// Open a pending review-round cap on `thread_id` inside the caller's transaction.
-pub(crate) async fn open_review_round_cap(
+/// Open a pending gate of `kind` on `thread_id` inside the caller's
+/// transaction: the server asking a person, on account of `requested_by`.
+pub(crate) async fn open_by_server(
     tx: &mut Transaction<'_, Sqlite>,
     workspace_id: WorkspaceId,
     thread_id: ThreadId,
     requested_by: MemberId,
+    kind: ApprovalGateKind,
     prompt: &str,
 ) -> Result<ApprovalGate, StoreError> {
     let id = ApprovalGateId::new();
@@ -78,7 +80,7 @@ pub(crate) async fn open_review_round_cap(
         "INSERT INTO maidan_approval_gates
              (id, workspace_id, thread_id, requested_by, prompt, state, created_at,
               requested_actor_id, risk, kind)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'high', 'review_round_cap')
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'high', ?)
          RETURNING {GATE_COLUMNS}"
     ))
     .bind(id.0)
@@ -88,6 +90,7 @@ pub(crate) async fn open_review_round_cap(
     .bind(prompt)
     .bind(&now)
     .bind(crate::attribution::delegate_acting_for(requested_by).map(|m| m.0))
+    .bind(kind.as_str())
     .fetch_one(&mut **tx)
     .await?;
     row_to_gate(&row)
@@ -239,6 +242,16 @@ pub async fn resolve(
     Ok(gate)
 }
 
+/// Why a task whose gate of this kind was declined or cancelled is parked.
+/// `None` when the answer does not touch the queue.
+fn held_reason(kind: ApprovalGateKind) -> Option<&'static str> {
+    match kind {
+        ApprovalGateKind::Request => None,
+        ApprovalGateKind::ReviewRoundCap => Some(REVIEW_ROUND_HELD_REASON),
+        ApprovalGateKind::FailedClaims => Some(FAILED_CLAIMS_HELD_REASON),
+    }
+}
+
 /// The compare-and-set every answer goes through, with the gate's
 /// `ApprovalResolved` event appended in the same transaction, so a waiter
 /// hears every decision whichever surface made it.
@@ -274,8 +287,17 @@ async fn resolve_on(
     .fetch_optional(&mut **tx)
     .await?;
     let gate = row.as_ref().map(row_to_gate).transpose()?;
+    // Answered either way, a failed-claims gate ends the run of failures: an
+    // accepted task starts over, and a declined one does too if an operator
+    // later takes it off the parked list.
     if let Some(gate) = &gate
-        && gate.kind == ApprovalGateKind::ReviewRoundCap
+        && gate.kind == ApprovalGateKind::FailedClaims
+        && let Some(thread_id) = gate.thread_id
+    {
+        super::failed_claims::forget_in_tx(tx, thread_id).await?;
+    }
+    if let Some(gate) = &gate
+        && let Some(held_reason) = held_reason(gate.kind)
         && matches!(
             gate.state,
             ApprovalGateState::Declined | ApprovalGateState::Cancelled
@@ -292,7 +314,7 @@ async fn resolve_on(
                  marked_at = excluded.marked_at",
         )
         .bind(thread_id.0)
-        .bind(REVIEW_ROUND_HELD_REASON)
+        .bind(held_reason)
         .bind(resolved_by.0)
         .bind(&now)
         .execute(&mut **tx)

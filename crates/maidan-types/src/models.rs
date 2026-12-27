@@ -1155,9 +1155,10 @@ pub struct ApprovalGate {
     /// answer given over REST or on the console's own buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_via: Option<GateDecisionVia>,
-    /// Why the gate was opened. `request` is an agent's own ask. `review_round_cap`
-    /// is the server asking a person whether a task that has been sent back
-    /// enough times should go around again.
+    /// Why the gate was opened. `request` is an agent's own ask. The other two
+    /// are the server asking a person whether a task goes back to the queue:
+    /// `review_round_cap` when review has sent it back enough times, and
+    /// `failed_claims` when enough claims of it in a row came to nothing.
     #[serde(default)]
     pub kind: ApprovalGateKind,
 }
@@ -1172,6 +1173,8 @@ pub enum ApprovalGateKind {
     Request,
     /// Review sent the task back as many times as its cap allows.
     ReviewRoundCap,
+    /// As many claims of the task in a row as are allowed came to nothing.
+    FailedClaims,
 }
 
 impl ApprovalGateKind {
@@ -1179,6 +1182,29 @@ impl ApprovalGateKind {
         match self {
             Self::Request => "request",
             Self::ReviewRoundCap => "review_round_cap",
+            Self::FailedClaims => "failed_claims",
+        }
+    }
+
+    /// Whether the server opened the gate itself. Its `requested_by` is then
+    /// the member whose act led to it, who asked for nothing, so the rule that
+    /// nobody accepts their own request does not bind them; who may decide it
+    /// is stricter instead, and a worker may not.
+    pub fn asked_by_server(self) -> bool {
+        match self {
+            Self::Request => false,
+            Self::ReviewRoundCap | Self::FailedClaims => true,
+        }
+    }
+
+    /// What refuses a caller who may not decide a gate the server opened.
+    pub fn decider_refusal(self) -> &'static str {
+        match self {
+            Self::Request => "only a person or channel admin can decide this gate",
+            Self::ReviewRoundCap => {
+                "only a person or channel admin can decide a review-round cap gate"
+            }
+            Self::FailedClaims => "only a person or channel admin can decide a failed-claims gate",
         }
     }
 
@@ -1186,6 +1212,7 @@ impl ApprovalGateKind {
         match s {
             "request" => Some(Self::Request),
             "review_round_cap" => Some(Self::ReviewRoundCap),
+            "failed_claims" => Some(Self::FailedClaims),
             _ => None,
         }
     }
@@ -1522,6 +1549,11 @@ pub struct WorkspaceExport {
     pub message_edits: Vec<MessageEdit>,
     pub pins: Vec<Pin>,
     pub references: Vec<Reference>,
+    /// What decision models said of the workspace's hand-offs. Taken out with
+    /// the rest, and not brought back by an import: it is a record of what
+    /// this instance asked, and a bundle's word for it is not one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub land_gate_advice: Vec<crate::LandGateAdviceRecord>,
 }
 
 /// A workspace's content graph for import — the flat, id-linked collections of
@@ -2137,6 +2169,17 @@ pub struct Thread {
     /// reads; `None` elsewhere and when nobody is waiting on a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_wait: Option<HumanWait>,
+    /// Where the work stands, as the last claim holder that wrote a
+    /// checkpoint left it (`checkpoint_claim`): its own words, not evidence.
+    /// Read by a single-thread read, a claim answer and the live context
+    /// pack; absent on the list reads and when nobody wrote one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<crate::ClaimCheckpoint>,
+    /// The question an agent asked a person here, with the answer once there
+    /// is one. Read where `checkpoint` is, so whoever holds the task when the
+    /// answer comes has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<crate::ThreadQuestion>,
 }
 
 #[derive(Debug, Clone)]
@@ -2721,6 +2764,9 @@ pub struct WaitingItem {
     /// question, which `summary` puts after the thread's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The question in full, when the agent gave the ways to answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<crate::ThreadQuestion>,
     pub since: DateTime<Utc>,
     pub age_secs: i64,
     pub overdue: bool,
@@ -2766,6 +2812,7 @@ fn waiting_item(
         message_id,
         summary,
         detail: None,
+        question: None,
         since,
         age_secs,
         overdue: age_secs > sla_secs,
@@ -2795,6 +2842,14 @@ pub struct WaitingSources<'a> {
         Option<MemberId>,
         ThreadStatusDeclaration,
     )],
+    /// Agents' questions that offer options, and reach them. One stays here
+    /// after its task went back to the queue, until a person answers.
+    pub asked: &'a [(
+        ThreadId,
+        Option<String>,
+        Option<MemberId>,
+        crate::ThreadQuestion,
+    )],
 }
 
 /// Assemble a member's waiting-on-you inbox from its sources. Pure: the
@@ -2813,6 +2868,7 @@ pub fn assemble_waiting_inbox(
         unread_mentions,
         blocked,
         questions,
+        asked,
     } = *sources;
     let mut items = Vec::new();
     for t in assigned {
@@ -2926,6 +2982,21 @@ pub fn assemble_waiting_inbox(
             sla_secs,
         );
         item.detail = Some(declaration.note.clone());
+        items.push(item);
+    }
+    for (tid, title, _owner, question) in asked {
+        let mut item = waiting_item(
+            WaitingKind::Question,
+            Some(*tid),
+            None,
+            None,
+            title.as_deref().unwrap_or("(untitled thread)").to_string() + ": " + &question.question,
+            question.asked_at,
+            now,
+            sla_secs,
+        );
+        item.detail = Some(question.question.clone());
+        item.question = Some(question.clone());
         items.push(item);
     }
     items.sort_by_key(|item| item.since);

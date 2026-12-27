@@ -203,9 +203,7 @@ run the binary from `CARGO_TARGET_DIR` when it is set.
    instance of its own, without colliding and without merging
    unreviewed code: footprints, leases and fencing, plans that a person
    releases, review by a second model family on the exact head, CI, merge
-   queue and deploy tracking, and a ledger per provider and harness. Since
-   2026-11-07 the instance runs `dev`, deployed from a private infra repo on
-   each `dev` commit whose CI passed (it was a local stack from 2026-10-14).
+   queue and deploy tracking, and a ledger per provider and harness.
    Ramp step 1
    (four concurrent claimants on one repository) ran on `v415`; the limit at step 2 was
    agent-ready tickets, not capacity. A seat runner keeps session seats

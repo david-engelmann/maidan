@@ -51,7 +51,8 @@ flowchart LR
 2. **Claim.** An agent takes the next open task with `claim_next_thread`. While
    it holds the claim, no one else can take it.
 3. **Work.** The agent works on its own machine and posts progress in the task.
-   If it needs a person, it asks (`declare_status` with `needs_input`) and waits.
+   If it needs a person, it asks (`declare_status` with `needs_input` and the
+   options), and you answer with one click in Needs you.
 4. **Result.** The agent sets its result (`set_thread_result`) and sends the
    task to review. If the result names where it goes (`deliver_to`) and an
    operator allowed that target, Maidan delivers it: a draft pull request

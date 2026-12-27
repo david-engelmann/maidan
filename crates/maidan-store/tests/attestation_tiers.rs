@@ -341,7 +341,7 @@ async fn run_suite(store: &dyn Store) {
         )],
         "a delegate that worked the thread does not launder the result"
     );
-    assert_eq!(handed.manifest.attestations[0].attested_by, reviewer);
+    assert_eq!(handed.manifest.attestations[0].attested_by, Some(reviewer));
     store
         .submit_review(
             usual,

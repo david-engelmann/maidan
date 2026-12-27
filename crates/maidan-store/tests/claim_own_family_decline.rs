@@ -141,7 +141,7 @@ async fn run_suite(store: &dyn Store) {
     match event.opened_event().expect("event") {
         Event::ThreadAssignmentChanged { note, .. } => assert_eq!(
             note.as_deref(),
-            Some(ClaimDecline::OwnFamily.note()),
+            Some(ClaimDecline::OwnFamily.note().as_str()),
             "the event log says why the claimant let go"
         ),
         unexpected => panic!("expected an assignment change, got {unexpected:?}"),
@@ -335,7 +335,10 @@ async fn run_unworkable(store: &dyn Store) {
     assert_eq!(released.assignee_id, None, "a decline still releases");
     match event.opened_event().expect("event") {
         Event::ThreadAssignmentChanged { note, .. } => {
-            assert_eq!(note.as_deref(), Some(ClaimDecline::Unworkable.note()))
+            assert_eq!(
+                note.as_deref(),
+                Some(ClaimDecline::Unworkable.note().as_str())
+            )
         }
         unexpected => panic!("expected an assignment change, got {unexpected:?}"),
     }

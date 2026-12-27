@@ -272,6 +272,27 @@ async fn a_waiting_claim_takes_work_filed_while_it_waits() {
         .unwrap();
     assert!(unwrap_content(out).is_null());
     assert!(started.elapsed() >= Duration::from_millis(250));
+
+    // A capacity hold that runs out during the wait announces nothing, so
+    // the wait tries once more at its deadline and takes the task.
+    let lease = serde_json::from_value(got["claim_lease_id"].clone()).unwrap();
+    let until = chrono::Utc::now() + chrono::Duration::milliseconds(400);
+    store
+        .release_claim_with_event(
+            serde_json::from_value(got["id"].clone()).unwrap(),
+            agent.id,
+            lease,
+            Some(ClaimDecline::NoCapacity { until: Some(until) }),
+        )
+        .await
+        .unwrap();
+    let past_the_hold = claim(700);
+    let out = server
+        .call_tool(&auth, "claim_next_workspace_thread", &past_the_hold)
+        .await
+        .unwrap();
+    let again = unwrap_content(out);
+    assert_eq!(again["id"], got["id"], "{again}");
 }
 
 #[tokio::test]

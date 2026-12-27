@@ -82,6 +82,8 @@ mod tests {
                     last_progress_at: None,
                     stalled: false,
                     human_wait: None,
+                    checkpoint: None,
+                    question: None,
                     notices: Vec::new(),
                     plan_state: None,
                     withheld: None,
@@ -110,6 +112,8 @@ mod tests {
                     last_progress_at: None,
                     stalled: false,
                     human_wait: None,
+                    checkpoint: None,
+                    question: None,
                     notices: Vec::new(),
                     plan_state: None,
                     withheld: None,
@@ -228,6 +232,7 @@ mod tests {
             message_edits: b.message_edits.clone(),
             pins: b.pins.clone(),
             references: b.references.clone(),
+            land_gate_advice: Vec::new(),
         };
         let flat = flatten(export);
         assert_eq!(flat.channels.len(), 1);

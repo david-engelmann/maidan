@@ -31,6 +31,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -53,6 +54,7 @@ def _load(name: str, path: Path):
 
 
 faults = _load("mcp_fault_proxy", Path(__file__).with_name("mcp-fault-proxy.py"))
+sys.path.insert(0, str(SEAT_DIR))  # its own modules sit beside it
 seat_runner = _load("seat_runner", SEAT_DIR / "seat_runner.py")
 claimant = _load("openrouter_claimant", ROOT / "examples" / "openrouter" / "claimant.py")
 sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
@@ -224,6 +226,10 @@ class SeatRunnerUnderFaults(FaultCase):
         super().setUp()
         self.tmp = Path(tempfile.mkdtemp())
         self.harness_log = self.tmp / "harness.log"
+        self.checkout = self.tmp / "checkout"
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        subprocess.run(["git", "-C", str(self.checkout), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "first"], check=True)
         self.env = {**os.environ, "MAIDAN_TOKEN": "seat-token", "FAKE_HARNESS_LOG": str(self.harness_log),
                     "FAKE_HARNESS_SECS": "0"}
         self.env.pop("FAKE_HARNESS_IGNORE_TERM", None)
@@ -249,6 +255,7 @@ name = "codex"
 bin = "{tests / 'fake_harness.py'}"
 model = "example-model"
 models = ["example-model"]
+state_dir = "{self.tmp / 'state'}"
 [caps]
 capped = "{tests / 'fake_capped.py'}"
 run_secs = 30
@@ -257,7 +264,7 @@ max_load15 = 100000
 min_free_gb = 0
 [[repos]]
 repo = "acme/api"
-checkout = "{self.tmp}"
+checkout = "{self.checkout}"
 preflight = [["true"]]
 """)
         out = io.StringIO()

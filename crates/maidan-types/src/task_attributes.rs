@@ -427,14 +427,15 @@ pub fn review_family_for(author: Option<&str>) -> Option<&'static str> {
         .find(|family| *family != author)
 }
 
-/// Why a claimant released a claim it will not work, recorded with the
-/// release so `claim_next` does not hand the same thread straight back.
+/// Why a claimant released a claim it will not work, as a request spells it.
+/// Recorded with the release ([`ClaimDecline`]) so `claim_next` does not hand
+/// the same thread straight back.
 /// Without it a seat with no usage evidence yet passes the review-family
 /// guard on every pass and is handed the oldest review it just refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum ClaimDecline {
+pub enum DeclineReason {
     /// The thread is a review whose change was written by the claimant's own
     /// model family.
     OwnFamily,
@@ -442,22 +443,91 @@ pub enum ClaimDecline {
     /// fetch, or it names nothing to work on. Any thread may be declined so;
     /// other members are still handed it.
     Unworkable,
+    /// Nothing is wrong with the thread: the claimant has run out of what it
+    /// works with (its provider's quota, say) until a time it may name. It is
+    /// offered nothing in the workspace until then, and every other member is
+    /// handed the thread at once.
+    NoCapacity,
+}
+
+/// The furthest ahead a `no_capacity` release may say its member is out, from
+/// when it is made: 31 days, so a monthly quota fits. A member that would be
+/// out for longer is a member to freeze.
+pub const NO_CAPACITY_MAX_SECS: i64 = 31 * 86_400;
+
+/// How long a `no_capacity` release that names no time holds its member out:
+/// half an hour. Long enough that a claimant with no quota does not take and
+/// drop a task every few minutes, short enough that a brief limit costs little.
+pub const NO_CAPACITY_DEFAULT_SECS: i64 = 1_800;
+
+/// A decline as the store takes it: the reason, with the one thing a
+/// `no_capacity` carries. There is no text in it, so a claimant cannot put the
+/// account or the credential that ran out where the event log would keep it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClaimDecline {
+    OwnFamily,
+    Unworkable,
+    /// Out until `until`, or for [`NO_CAPACITY_DEFAULT_SECS`] without one.
+    NoCapacity {
+        until: Option<DateTime<Utc>>,
+    },
 }
 
 impl ClaimDecline {
+    /// The decline a release asks for with its `decline` and `until`. A time
+    /// means something only with `no_capacity`, and one more than
+    /// [`NO_CAPACITY_MAX_SECS`] after `now` is refused; one already past is
+    /// accepted and holds nothing, since a provider's limit may reset while
+    /// the release is on its way.
+    pub fn requested(
+        reason: Option<DeclineReason>,
+        until: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Self>, String> {
+        let decline = match (reason, until) {
+            (Some(DeclineReason::NoCapacity), until) => {
+                if until.is_some_and(|t| t - now > chrono::Duration::seconds(NO_CAPACITY_MAX_SECS))
+                {
+                    return Err(format!(
+                        "until is at most {NO_CAPACITY_MAX_SECS} seconds from now"
+                    ));
+                }
+                Self::NoCapacity { until }
+            }
+            (_, Some(_)) => {
+                return Err("until goes with decline: \"no_capacity\" and nothing else".to_owned())
+            }
+            (Some(DeclineReason::OwnFamily), None) => Self::OwnFamily,
+            (Some(DeclineReason::Unworkable), None) => Self::Unworkable,
+            (None, None) => return Ok(None),
+        };
+        Ok(Some(decline))
+    }
+
+    /// The name of the reason, as a request spells it.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OwnFamily => "own_family",
             Self::Unworkable => "unworkable",
+            Self::NoCapacity { .. } => "no_capacity",
         }
     }
 
     /// The note the release's assignment event carries, so the event log
     /// says why the claimant let go.
-    pub fn note(self) -> &'static str {
+    pub fn note(self) -> String {
         match self {
-            Self::OwnFamily => "declined: the review's change was written by this member's family",
-            Self::Unworkable => "declined: this member cannot work the thread (its head would not fetch, or it names nothing to work on)",
+            Self::OwnFamily => {
+                "declined: the review's change was written by this member's family".to_owned()
+            }
+            Self::Unworkable => "declined: this member cannot work the thread (its head would not fetch, or it names nothing to work on)".to_owned(),
+            Self::NoCapacity { until: Some(until) } => format!(
+                "declined: this member has no capacity until {}",
+                until.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            ),
+            Self::NoCapacity { until: None } => {
+                "declined: this member has no capacity for now".to_owned()
+            }
         }
     }
 }
@@ -799,13 +869,44 @@ mod review_family_tests {
 
     #[test]
     fn a_decline_reads_and_writes_as_its_snake_case_name() {
-        let decline: ClaimDecline = serde_json::from_str("\"own_family\"").unwrap();
-        assert_eq!(decline, ClaimDecline::OwnFamily);
-        assert_eq!(
-            serde_json::to_string(&decline).unwrap(),
-            format!("\"{}\"", decline.as_str())
-        );
-        assert!(serde_json::from_str::<ClaimDecline>("\"busy\"").is_err());
+        for (name, reason) in [
+            ("own_family", DeclineReason::OwnFamily),
+            ("unworkable", DeclineReason::Unworkable),
+            ("no_capacity", DeclineReason::NoCapacity),
+        ] {
+            let read: DeclineReason = serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(read, reason);
+            assert_eq!(
+                serde_json::to_string(&reason).unwrap(),
+                format!("\"{name}\"")
+            );
+            let decline = ClaimDecline::requested(Some(reason), None, Utc::now()).unwrap();
+            assert_eq!(decline.unwrap().as_str(), name);
+        }
+        assert!(serde_json::from_str::<DeclineReason>("\"busy\"").is_err());
+    }
+
+    #[test]
+    fn only_no_capacity_takes_a_time_and_only_within_a_month() {
+        let now = Utc::now();
+        let at = |secs| Some(now + chrono::Duration::seconds(secs));
+        let ask = |reason, until| ClaimDecline::requested(reason, until, now);
+        assert_eq!(ask(None, None), Ok(None));
+        for reason in [
+            None,
+            Some(DeclineReason::OwnFamily),
+            Some(DeclineReason::Unworkable),
+        ] {
+            assert!(ask(reason, at(60)).is_err(), "{reason:?} takes no time");
+        }
+        let out = Some(DeclineReason::NoCapacity);
+        for until in [None, at(-60), at(NO_CAPACITY_MAX_SECS)] {
+            assert_eq!(
+                ask(out, until),
+                Ok(Some(ClaimDecline::NoCapacity { until }))
+            );
+        }
+        assert!(ask(out, at(NO_CAPACITY_MAX_SECS + 1)).is_err());
     }
 
     #[test]

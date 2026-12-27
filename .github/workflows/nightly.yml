@@ -31,6 +31,10 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+# Every job first runs its tool on a fault planted for it, and stops if the tool
+# does not find it, then says how much it tested. Testing nothing is red. The
+# mutation shards and the fuzz job each ran for weeks without testing anything
+# (#1155), and only somebody reading their logs found out.
 jobs:
   # auth, bus and artifacts are mutated whole. Each cargo-mutants step has its
   # own time limit, shorter than the job's, so a shard that runs out of time
@@ -99,6 +103,8 @@ jobs:
           # Pinned: which mutants a version generates, and how it shards them,
           # change between releases.
           tool: cargo-mutants@27.1.0
+      - name: planted mutants are caught and missed
+        run: scripts/mutants.sh canary
       - name: mutants
         id: mutants
         timeout-minutes: 85
@@ -155,6 +161,9 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0
+      # Here too, since a day with no change to the store runs no shard.
+      - name: planted mutants are caught and missed
+        run: scripts/mutants.sh canary
       - name: plan
         id: plan
         env:
@@ -187,6 +196,8 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest
+      - name: planted mutants are caught and missed
+        run: scripts/mutants.sh canary
       - name: mutants
         id: mutants
         timeout-minutes: 300
@@ -234,7 +245,7 @@ jobs:
       - name: cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: bench store hot path
-        run: cargo bench -p maidan-store --bench store_hot --no-run
+        run: python3 scripts/nightly-bench.py
 
   # Every target in `cargo fuzz list` is built, then fuzzed for FUZZ_SECONDS.
   # A target that crashes, leaks, times out or stops early does not stop the
@@ -245,7 +256,8 @@ jobs:
     name: fuzz the input parsers
     if: ${{ !inputs.jobs || inputs.jobs == 'all' || inputs.jobs == 'fuzz' }}
     runs-on: ubuntu-latest
-    # Nine targets at five minutes each, plus the sanitizer build.
+    # Nine targets at five minutes each, plus the sanitizer build and the
+    # planted crash.
     timeout-minutes: 90
     env:
       # cargo-fuzz builds for the triple it was itself compiled for unless
@@ -256,6 +268,9 @@ jobs:
       # crate for `core`").
       FUZZ_TRIPLE: x86_64-unknown-linux-gnu
       FUZZ_SECONDS: 300
+      # A target that ran fewer inputs than this in its time tested next to
+      # nothing. The slowest ran two million on 2026-12-24.
+      FUZZ_MIN_RUNS: 50000
       # A dated nightly, not the newest: nightly-2026-11-01 fails to compile
       # sqlx-core 0.8.6 ("cycle detected when computing when `error::Error`
       # needs async drop", E0391), which reddened the night of 2026-11-01.
@@ -280,6 +295,20 @@ jobs:
       - name: build every target
         working-directory: fuzz
         run: cargo +"$FUZZ_TOOLCHAIN" fuzz build --target "$FUZZ_TRIPLE"
+      - name: a planted crash is found
+        working-directory: fuzz
+        run: |
+          log="$RUNNER_TEMP/fuzz-planted.log"
+          set +e
+          cargo +"$FUZZ_TOOLCHAIN" fuzz run --target "$FUZZ_TRIPLE" planted_fault "$(mktemp -d)" -- \
+            -max_total_time=120 2>&1 | tee "$log"
+          code="${PIPESTATUS[0]}"
+          rm -rf artifacts/planted_fault
+          if [ "$code" -eq 0 ] || ! grep -q 'panicked at fuzz_targets/planted_fault.rs' "$log"; then
+            echo "::error title=fuzz canary::the fuzzer did not find the planted crash (exit $code), so finding none in the other targets means nothing"
+            exit 1
+          fi
+          echo "The fuzzer found the planted crash." >>"$GITHUB_STEP_SUMMARY"
       # The corpus each night grows is restored the next night, so coverage
       # accumulates instead of restarting from the seeds every run. The key is
       # unique per run, and the prefix restores the newest saved corpus.
@@ -293,7 +322,7 @@ jobs:
         working-directory: fuzz
         run: |
           set +e
-          targets="$(cargo +"$FUZZ_TOOLCHAIN" fuzz list)"
+          targets="$(cargo +"$FUZZ_TOOLCHAIN" fuzz list | grep -vx planted_fault)"
           if [ -z "$targets" ]; then
             echo "::error title=fuzz::cargo fuzz list found no targets"
             exit 1
@@ -317,6 +346,7 @@ jobs:
             echo "::endgroup::"
             # libFuzzer's last line when it ran out the clock.
             done_line="$(grep -m1 -E '^Done [0-9]+ runs in [0-9]+ second' "$log")"
+            runs="$(echo "$done_line" | awk '{ print $2 }')"
             corpus="$(find "corpus/$target" -type f | wc -l)"
             if [ "$code" -ne 0 ]; then
               failed+=("$target")
@@ -324,6 +354,9 @@ jobs:
             elif [ -z "$done_line" ]; then
               failed+=("$target")
               result="**failed**: stopped before its $FUZZ_SECONDS s"
+            elif [ "$runs" -lt "$FUZZ_MIN_RUNS" ]; then
+              failed+=("$target")
+              result="**failed**: only $runs runs"
             else
               result="$done_line"
             fi
@@ -369,11 +402,11 @@ jobs:
   # and capability containment in maidan-auth. They are the only checks in
   # the repo that prove a property for every input instead of testing
   # examples, so a failing proof fails the job outright — no
-  # continue-on-error and no summary-only reporting. The two steps are the
-  # two halves of scripts/kani-proofs.sh, so the nightly and a local run
-  # check the same harnesses the same way. Kani is pinned for the reason
-  # cargo-mutants is above: its verdicts and its runtime change between
-  # releases.
+  # continue-on-error and no summary-only reporting. The action installs the
+  # verifier and checks its version; scripts/kani-proofs.sh runs the proofs, so
+  # the nightly and a local run check the same harnesses the same way. Kani is
+  # pinned for the reason cargo-mutants is above: its verdicts and its runtime
+  # change between releases.
   kani:
     name: kani proofs
     if: ${{ !inputs.jobs || inputs.jobs == 'all' || inputs.jobs == 'kani' }}
@@ -385,15 +418,11 @@ jobs:
           persist-credentials: false
       - name: install rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - name: cursor arithmetic (maidan-types)
+      - name: install kani
         uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
         with:
           kani-version: "0.68.0"
           command: cargo-kani
-          args: -p maidan-types --output-format terse
-      - name: capability containment (maidan-auth)
-        uses: model-checking/kani-github-action@69d357bade1eb7b32bc3fc3d5c3d173c5bfa5237 # v1
-        with:
-          kani-version: "0.68.0"
-          command: cargo-kani
-          args: -p maidan-auth --output-format terse
+          args: --version
+      - name: a planted false proof fails, and the proofs hold
+        run: bash scripts/kani-proofs.sh

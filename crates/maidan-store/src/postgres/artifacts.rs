@@ -57,7 +57,7 @@ async fn lock_sha(
 /// The transaction an artifact-row write for `sha256` runs in, begun once no
 /// reap holds the sha: the sha is locked, then its lease checked, so a reap
 /// cannot claim it between the check and the write.
-async fn begin_sha_write<'a>(
+pub(crate) async fn begin_sha_write<'a>(
     pool: &'a PgPool,
     sha256: &str,
 ) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, StoreError> {
@@ -217,6 +217,27 @@ pub async fn record_ref(
 
 /// Record a per-workspace artifact access ref on a caller-supplied tx — used by
 /// `upsert_with_event` so the ref and the event commit atomically.
+/// The artifact row and the workspace's ref to it, on a transaction from
+/// [`begin_sha_write`], with no event: for bytes another row will name.
+pub(crate) async fn hold_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    workspace_id: WorkspaceId,
+    new: &NewArtifact,
+) -> Result<(), StoreError> {
+    sqlx::query(UPSERT_SQL)
+        .bind(Uuid::now_v7())
+        .bind(&new.sha256)
+        .bind(new.size_bytes)
+        .bind(new.mime_type.as_deref())
+        // The name is this workspace's, and stays on its ref.
+        .bind(None::<&str>)
+        .bind(new.kind.as_str())
+        .bind(new.uploaded_by.map(|m| m.0))
+        .execute(&mut **tx)
+        .await?;
+    record_ref_in_tx(tx, workspace_id, new).await
+}
+
 async fn record_ref_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     workspace_id: WorkspaceId,
@@ -349,6 +370,18 @@ async fn erase_ref_in_tx(
     // Another workspace's links to the same bytes stay.
     sqlx::query(
         "DELETE FROM maidan_thread_artifacts
+         WHERE sha256 = $1
+           AND thread_id IN (
+             SELECT t.id FROM maidan_threads t
+             JOIN maidan_channels c ON c.id = t.channel_id
+             WHERE c.workspace_id = $2)",
+    )
+    .bind(sha256)
+    .bind(workspace_id.0)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM maidan_run_records
          WHERE sha256 = $1
            AND thread_id IN (
              SELECT t.id FROM maidan_threads t

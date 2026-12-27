@@ -21,6 +21,7 @@
   "cancel_wait": "thread:transition",
   "cast_vote": "workspace:write",
   "catch_up_events": "token:admin",
+  "checkpoint_claim": "thread:transition",
   "claim_next_thread": "thread:transition",
   "claim_next_workspace_thread": "thread:transition",
   "claim_thread": "thread:transition",

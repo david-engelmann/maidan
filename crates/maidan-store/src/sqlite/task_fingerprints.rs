@@ -37,7 +37,8 @@ pub(crate) async fn record_on(
         .linear_issue
         .as_deref()
         .filter(|_| attributes.kind == maidan_types::TaskKind::Change);
-    insert_on(conn, thread.id, workspace_id, &fingerprint, issue).await
+    let repo = attributes.repo.as_deref();
+    insert_on(conn, thread.id, workspace_id, &fingerprint, issue, repo).await
 }
 
 /// Store `fingerprint` for the new `thread_id` inside the create
@@ -49,6 +50,7 @@ async fn insert_on(
     workspace_id: Uuid,
     fingerprint: &str,
     linear_issue: Option<&str>,
+    repo: Option<&str>,
 ) -> Result<Option<ThreadId>, StoreError> {
     let same_brief: Option<Uuid> = sqlx::query_scalar(
         "SELECT f.thread_id
@@ -65,7 +67,8 @@ async fn insert_on(
     .fetch_optional(&mut *conn)
     .await?;
     // No identical brief: a change thread for the same Linear issue is still
-    // a likely duplicate, even under another title (C8 follow-up).
+    // a likely duplicate, even under another title (C8 follow-up). Not when
+    // the two name different repositories: those are two halves of one ticket.
     let duplicate_of = match (same_brief, linear_issue) {
         (Some(id), _) => Some(id),
         (None, Some(issue)) => {
@@ -76,6 +79,7 @@ async fn insert_on(
                  JOIN maidan_channels ch ON ch.id = t.channel_id
                  WHERE ch.workspace_id = ?1 AND a.linear_issue = ?2 AND a.kind = 'change'
                    AND t.id <> ?3
+                   AND (a.repo IS NULL OR ?4 IS NULL OR a.repo = ?4)
                    AND t.tombstoned_at IS NULL AND t.state IN ('open', 'in_review')
                  ORDER BY t.created_at, t.id
                  LIMIT 1",
@@ -83,6 +87,7 @@ async fn insert_on(
             .bind(workspace_id)
             .bind(issue)
             .bind(thread_id.0)
+            .bind(repo)
             .fetch_optional(&mut *conn)
             .await?
         }

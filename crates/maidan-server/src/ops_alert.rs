@@ -901,18 +901,26 @@ fn queue(key: &str, text: &str) {
     }
 }
 
-/// Turn operator alerts on: post the boot line, then watch the registered
-/// loops for stalls. Spawned by `main.rs` when the channel is set.
-pub async fn run(state: AppState, channel: String) {
+/// Turn operator alerts on when a channel and a Slack sender are configured:
+/// [`alert`] and [`raise`] post from here on. The channel, for [`run`].
+pub fn arm(state: &AppState) -> Option<String> {
+    let channel = channel_from_env()?;
     let Some(sender) = state.slack_sender.clone() else {
-        return;
+        tracing::warn!(
+            "MAIDAN_OPS_ALERT_CHANNEL is set but no Slack sender is configured; operator alerts are off"
+        );
+        return None;
     };
     // Before the sender and channel, so no alert is deduped without it.
     let _ = LOG.set(AlertLog::new(Some(state.store.clone())));
+    let first = SENDER.set(sender).is_ok() && CHANNEL.set(channel.clone()).is_ok();
+    first.then_some(channel)
+}
+
+/// Post the boot line, then watch the registered loops for stalls. Spawned by
+/// `main.rs` once [`arm`] turned alerts on.
+pub async fn run(channel: String) {
     let boot_key = format!("boot:{channel}");
-    if SENDER.set(sender).is_err() || CHANNEL.set(channel).is_err() {
-        return;
-    }
     let armed = armed_fault()
         .map(|fault| {
             format!(
@@ -1427,7 +1435,7 @@ mod tests {
     /// alerts.
     #[test]
     fn every_spawned_background_loop_is_started_and_guarded() {
-        let modules: [(&str, &str); 13] = [
+        let modules: [(&str, &str); 14] = [
             ("change_sweep", include_str!("change_sweep.rs")),
             ("egress_worker", include_str!("egress_worker.rs")),
             ("web_push_worker", include_str!("web_push_worker.rs")),
@@ -1436,6 +1444,7 @@ mod tests {
             ("chain_verify", include_str!("chain_verify.rs")),
             ("scheduler", include_str!("scheduler.rs")),
             ("claim_reaper", include_str!("claim_reaper.rs")),
+            ("claim_spans", include_str!("claim_spans.rs")),
             ("wait_sweeper", include_str!("wait_sweeper.rs")),
             ("digest", include_str!("digest.rs")),
             ("embed_repair", include_str!("embed_repair.rs")),
