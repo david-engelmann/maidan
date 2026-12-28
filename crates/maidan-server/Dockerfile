@@ -74,7 +74,7 @@ RUN cargo build --release --bin maidan-server --no-default-features --features o
 # user, no shell and no OpenSSL. Distroless's cc-debian12 carried a libssl3 the
 # release scan refused (CVE-2026-84782) for weeks after Debian's fix, though no
 # Maidan binary links OpenSSL. Pinned by digest; bump it to take patches.
-FROM cgr.dev/chainguard/glibc-dynamic@sha256:b5a44dcc898ff8303843118ace1c0ff7be53b260915e3fae8a38112528de4c22 AS runtime
+FROM cgr.dev/chainguard/glibc-dynamic@sha256:8d154854285799e1f29d173513103a977f92d5445dd67477cda6d81c63f6042d AS runtime
 # The official MCP registry accepts an OCI package only when the image names
 # the server it belongs to; it must match listings/registry/server.json.
 LABEL io.modelcontextprotocol.server.name="io.github.david-engelmann/maidan" \
